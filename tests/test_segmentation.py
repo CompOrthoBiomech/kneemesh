@@ -209,7 +209,7 @@ def test_assembly_rejects_invalid_arguments(meniscus_label):
     with pytest.raises(ValueError, match="at least one"):
         assemble_label_maps({})
     with pytest.raises(ValueError, match="interpolator"):
-        assemble_label_maps({"meniscus": meniscus_label}, "linear")  # pyright: ignore[reportArgumentType]
+        assemble_label_maps({"meniscus": meniscus_label}, "linear")  # ty: ignore[invalid-argument-type]
     with pytest.raises(ValueError, match="padding"):
         assemble_label_maps({"meniscus": meniscus_label}, padding=-1)
 

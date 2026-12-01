@@ -1,5 +1,6 @@
 import asyncio
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -14,12 +15,12 @@ from kneemesh.gui.worker import brep_surface, run_job
 from kneemesh.overclosure import Obstacle, surface_obstacle
 
 
-class _Reports(list[object]):
+class _Reports(list[Any]):
     def put(self, obj: object, /) -> None:
         self.append(obj)
 
 
-def _outcome(reports: _Reports) -> object:
+def _outcome(reports: _Reports) -> tuple[str, Any]:
     return reports[-1]
 
 
@@ -62,9 +63,9 @@ def test_geometry_mesh_and_preview_jobs(tmp_path, meniscus_label):
         },
         reports,
     )
-    kind, result = _outcome(reports)  # pyright: ignore[reportGeneralTypeIssues]
+    kind, result = _outcome(reports)
     assert kind == "done", result
-    assert any(report[0] == "log" for report in reports)  # pyright: ignore[reportIndexIssue]
+    assert any(report[0] == "log" for report in reports)
     brep = out / "lateral_meniscus.brep"
     assert result == {"lateral_meniscus": {"output": str(brep), "preview": str(previews / "lateral_meniscus_geometry.vtp")}}
     assert read_poly_data(previews / "lateral_meniscus_geometry.vtp").GetNumberOfPolys() > 0
@@ -79,7 +80,7 @@ def test_geometry_mesh_and_preview_jobs(tmp_path, meniscus_label):
         },
         reports,
     )
-    kind, result = _outcome(reports)  # pyright: ignore[reportGeneralTypeIssues]
+    kind, result = _outcome(reports)
     assert kind == "done", result
     assert Path(result["lateral_meniscus"]["output"]).is_file()
     grid = read_mesh_preview(result["lateral_meniscus"]["preview"])
@@ -92,7 +93,7 @@ def test_geometry_mesh_and_preview_jobs(tmp_path, meniscus_label):
 
     reports = _Reports()
     run_job({"kind": "preview", "breps": {"lateral_meniscus": str(brep)}, "preview_directory": str(previews)}, reports)
-    kind, result = _outcome(reports)  # pyright: ignore[reportGeneralTypeIssues]
+    kind, result = _outcome(reports)
     assert kind == "done", result
     assert Path(result["lateral_meniscus"]["preview"]).is_file()
 

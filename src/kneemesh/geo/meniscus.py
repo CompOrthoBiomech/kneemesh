@@ -227,11 +227,12 @@ def slice_isocontour(
         raise ValueError("The curve's planes do not cut the mesh in any closed contour")
 
     keep = np.flatnonzero(areas >= _MIN_END_AREA_RATIO * areas.mean())
-    retained = slices[keep[0] : keep[-1] + 1]
-    if any(contour is None for contour in retained):
+    kept = slices[keep[0] : keep[-1] + 1]
+    retained = [contour for contour in kept if contour is not None]
+    if len(retained) < len(kept):
         raise ValueError("A plane along the curve does not cut the mesh in a closed contour")
     logger.debug("Kept {} of {} slices after clipping ends below {:.0%} of the mean area", len(retained), len(slices), _MIN_END_AREA_RATIO)
-    retained = _separate_planes(mesh, retained, reference, spacing)  # pyright: ignore[reportArgumentType]
+    retained = _separate_planes(mesh, retained, reference, spacing)
     if groove_ratio:
         retained = [_fill_grooves(contour, groove_ratio) for contour in retained]
     aligned = _align_with_previous(retained)
@@ -276,7 +277,7 @@ def contours_to_brep(
     """
     if cap not in ("none", "planar", "smooth"):
         # Unreachable for type-checked callers, but configs and scripts can pass any string.
-        raise ValueError(f"cap must be 'none', 'planar', or 'smooth', got {cap!r}")  # pyright: ignore[reportUnreachable]
+        raise ValueError(f"cap must be 'none', 'planar', or 'smooth', got {cap!r}")
     if cap_offset is not None and cap_offset <= 0:
         raise ValueError(f"cap_offset must be positive, got {cap_offset}")
     _require_loftable(slices, spline_order)
@@ -545,7 +546,7 @@ def _fill_grooves(contour: ContourSlice, ratio: float) -> ContourSlice:
     points = contour.points.copy()
     count = len(points)
     for first, last in zip(vertices, np.roll(vertices, -1), strict=True):
-        inside = (first + 1 + np.arange((last - first - 1) % count)) % count
+        inside = (first + 1 + np.arange(int((last - first - 1) % count))) % count
         if not len(inside):
             continue
         edge = plane[last] - plane[first]
@@ -993,7 +994,7 @@ def _cumulative_lengths(curve: np.ndarray) -> np.ndarray:
 def _fit(samples: np.ndarray, rms_tolerance: float) -> BSpline:
     if len(samples) < 4:
         raise ValueError("Label is too small to fit a curve")
-    spline, _ = make_splprep(list(samples.T), k=3, s=len(samples) * rms_tolerance**2)  # pyright: ignore[reportArgumentType]
+    spline, _ = make_splprep(list(samples.T), k=3, s=len(samples) * rms_tolerance**2)
     # make_splprep evaluates to shape (3, N); rebuild so points are (N, 3) rows.
     return BSpline(spline.t, spline.c, spline.k)
 

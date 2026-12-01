@@ -38,11 +38,11 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "basedpyright>=1.40.2",
     "kneemesh[gui]",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.5",
+    "ty>=1.0.0",
 ]
 docs = [
     "autodoc-pydantic>=2.2.0",
@@ -55,27 +55,15 @@ docs = [
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
 
-[tool.basedpyright]
+[tool.ty.src]
 include = ["src", "tests", "docker"]
-venvPath = "."
-venv = ".venv"
-pythonVersion = "3.13"
-typeCheckingMode = "recommended"
-# SimpleITK, VTK, and gmsh ship without type information, so values from them are Any or unknown.
-reportMissingTypeStubs = false
-reportAny = false
-reportExplicitAny = false
-reportUnknownMemberType = false
-reportUnknownArgumentType = false
-reportUnknownVariableType = false
-reportUnknownLambdaType = false
-# gmsh and VTK calls return tags and status values that are often not needed.
-reportUnusedCallResult = false
-executionEnvironments = [
-    # pytest fixtures and parametrized arguments are left unannotated, and tests exercise private helpers.
-    { root = "tests", reportMissingParameterType = false, reportUnknownParameterType = false, reportPrivateUsage = false },
-    { root = "src" },
-]
+
+[tool.ty.environment]
+python-version = "3.13"
+
+[tool.ty.rules]
+# Flag ty: ignore comments that no longer suppress anything.
+unused-ignore-comment = "warn"
 
 [tool.ruff]
 line-length = 150

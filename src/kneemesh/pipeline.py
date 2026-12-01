@@ -94,7 +94,7 @@ def run_brep(config: LabelMapBrep) -> dict[Structure, BRep | vtkPolyData]:
     segmentation = load_segmentation(config)
     if not config.overclosure.enabled:
         return {structure: build_structure(segmentation, structure, config) for structure in structures}
-    built = {structure: _BREP_BUILDERS[structure](segmentation, structure, config) for structure in structures}
+    built: dict[str, Adjustable] = {structure: _BREP_BUILDERS[structure](segmentation, structure, config) for structure in structures}
     overclosure = config.overclosure
     logger.info("Moving overlapping structures apart with clearance {}", overclosure.clearance)
     resolved = resolve_overclosure(built, overclosure.priority, overclosure.clearance)

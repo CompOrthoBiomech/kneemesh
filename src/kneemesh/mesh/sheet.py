@@ -201,7 +201,12 @@ def quadrangulate(surfaces: list[int], size: float, algorithm: QuadAlgorithm, na
     Raises:
         ValueError: If no mesh of quadrilaterals only could be made.
     """
-    base = {"Mesh.RecombineAll": 1, "Mesh.MeshSizeFromCurvature": 0, "Mesh.MeshSizeExtendFromBoundary": 0, "Mesh.MeshSizeFromPoints": 0}
+    base: dict[str, float] = {
+        "Mesh.RecombineAll": 1,
+        "Mesh.MeshSizeFromCurvature": 0,
+        "Mesh.MeshSizeExtendFromBoundary": 0,
+        "Mesh.MeshSizeFromPoints": 0,
+    }
     attempts = [(_GMSH_ALGORITHMS[algorithm], size * (1 + change), False) for change in _SIZE_RETRIES]
     attempts.append((_GMSH_ALGORITHMS["frontal_delaunay"], 2 * size, True))
     for number, attempt_size, subdivide in attempts:

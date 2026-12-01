@@ -65,7 +65,7 @@ def test_field_value_and_gradient_follow_the_image_orientation():
     rotation = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
     image.SetDirection(rotation.ravel().tolist())
     slope = np.array([2.0, -3.0, 0.5])
-    indices = np.stack(np.meshgrid(*(np.arange(size) for size in image.GetSize()), indexing="ij"), axis=-1).reshape(-1, 3)
+    indices = np.moveaxis(np.indices(image.GetSize()), 0, -1).reshape(-1, 3)
     physical = np.array([image.TransformIndexToPhysicalPoint(index.tolist()) for index in indices])
     values = np.zeros(image.GetSize()[::-1])
     values[indices[:, 2], indices[:, 1], indices[:, 0]] = physical @ slope
