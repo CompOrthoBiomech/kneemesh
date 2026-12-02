@@ -290,7 +290,7 @@ def _meniscus_slices(segmentation: Segmentation, structure: Structure, config: M
 def _loft_meniscus(slices: list[ContourSlice], config: MeniscusBrep) -> BRep:
     if config.hex_blocks and config.hex_design == "butterfly":
         logger.info("Building butterfly hexahedral blocks through {} slices", len(slices))
-        return contours_to_hex_blocks(slices, config.spline_order)
+        return contours_to_hex_blocks(slices, config.spline_order, config.inner_block_scale)
     if config.hex_blocks:
         logger.info("Lofting through {} slices with planar caps, for swept hexahedra", len(slices))
         return contours_to_brep(slices, config.spline_order, "planar")
@@ -397,7 +397,12 @@ def _meniscus_mesh(path: Path, mesh_config: BrepMesh, structure: Structure) -> M
     logger.info("Meshing with {} elements", mesh_config.element_type)
     if mesh_config.element_shape == "hexahedral":
         mesh = meniscus_mesh.hexahedral_mesh(
-            brep, config.transverse_size, config.circumferential_size, mesh_config.element_order, mesh_config.second_order_incomplete
+            brep,
+            config.transverse_size,
+            config.circumferential_size,
+            mesh_config.element_order,
+            mesh_config.second_order_incomplete,
+            config.radial_divisions,
         )
         if config.optimize:
             return _optimize(mesh, config)

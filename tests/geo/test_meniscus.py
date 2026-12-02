@@ -669,6 +669,12 @@ def test_hex_blocks_reject_too_few_slices(meniscus_hex_slices):
         contours_to_hex_blocks(meniscus_hex_slices[:1])
 
 
+@pytest.mark.parametrize("scale", [0.0, 1.0])
+def test_hex_blocks_reject_inner_block_scales_outside_0_to_1(meniscus_hex_slices, scale):
+    with pytest.raises(ValueError, match="inner_block_scale"):
+        contours_to_hex_blocks(meniscus_hex_slices, inner_block_scale=scale)
+
+
 def surface_folds(brep, tmp_path):
     """Count sign flips of the surface normal between neighboring samples of each non-planar face."""
     folds = 0

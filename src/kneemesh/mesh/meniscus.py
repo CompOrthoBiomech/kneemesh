@@ -42,6 +42,7 @@ def hexahedral_mesh(
     circumferential_size: float = 2.0,
     element_order: int = 1,
     second_order_incomplete: bool = False,
+    radial_divisions: int | None = None,
 ) -> Mesh:
     """Mesh a meniscus's lofted solid with swept hexahedra, or its butterfly blocks with structured ones.
 
@@ -58,10 +59,13 @@ def hexahedral_mesh(
 
     A solid of six-sided blocks with planar caps, such as the five blocks
     from geo.meniscus.contours_to_hex_blocks, is meshed with transfinite
-    surfaces and volumes: each edge on the caps gets a quarter of the middle
-    section's perimeter over transverse_size, and the edges running between
-    the caps the length over circumferential_size, so each block is a grid
-    of quadrilaterals swept along the solid.
+    surfaces and volumes: each boundary arc and inner block side on the caps
+    gets a quarter of the middle section's perimeter over transverse_size,
+    each spoke from the boundary to the inner block its own mean length over
+    transverse_size (or radial_divisions), and the edges running between the
+    caps the length over circumferential_size, so each block is a grid of
+    quadrilaterals swept along the solid. The inner block's divisions are
+    tied to the arcs', since each outer block's arc faces an inner side.
 
     Args:
         brep: A meniscus's lofted solid with planar caps, or its butterfly blocks.
@@ -70,17 +74,22 @@ def hexahedral_mesh(
         element_order: Polynomial order of the elements. 2 gives 27-node hexahedra.
         second_order_incomplete: Omit face and interior nodes from high-order
             elements, giving 20-node instead of 27-node second-order hexahedra.
+        radial_divisions: Butterfly blocks only: elements along each spoke,
+            from the boundary to the inner block, or None to size them by
+            the spokes' length over transverse_size.
 
     Returns:
         The hexahedral mesh.
 
     Raises:
-        ValueError: If a size is not positive, element_order is out of range,
-            or brep is neither a lofted solid with planar caps nor a solid of
+        ValueError: If a size is not positive, radial_divisions is less than 1,
+            element_order is out of range, or brep is neither a lofted solid with planar caps nor a solid of
             six-sided blocks with planar caps.
     """
     if transverse_size <= 0 or circumferential_size <= 0:
         raise ValueError(f"Element sizes must be positive, got {transverse_size} and {circumferential_size}")
+    if radial_divisions is not None and radial_divisions < 1:
+        raise ValueError(f"radial_divisions must be at least 1, got {radial_divisions}")
     require_element_order(element_order)
 
     with gmsh_session():
@@ -93,33 +102,40 @@ def hexahedral_mesh(
                 raise ValueError(f"Swept meniscus hexahedra are linear or quadratic, got element_order {element_order}")
             layers, quadrangles = _swept_layers(_walls(others, caps), transverse_size, circumferential_size, element_order)
         else:
-            return _block_mesh(volumes, caps, transverse_size, circumferential_size, element_order, second_order_incomplete)
+            return _block_mesh(volumes, caps, transverse_size, circumferential_size, radial_divisions, element_order, second_order_incomplete)
     return _swept_mesh(layers, quadrangles, element_order, second_order_incomplete)
 
 
-def _block_mesh(volumes: list[int], caps: list[int], transverse_size: float, circumferential_size: float, order: int, incomplete: bool) -> Mesh:
-    """Mesh the current model's six-sided blocks with transfinite hexahedra of about the sizes given."""
+def _block_mesh(
+    volumes: list[int], caps: list[int], transverse_size: float, circumferential_size: float, radial: int | None, order: int, incomplete: bool
+) -> Mesh:
+    """Mesh the current model's six-sided blocks with transfinite hexahedra of about the sizes given, radial along the spokes."""
     six_sided = all(len(gmsh.model.getBoundary([(3, volume)], oriented=False)) == 6 for volume in volumes)
     if not six_sided or len(caps) != 2 * len(volumes):
         raise ValueError(
             "Hexahedral meshing needs a lofted solid with planar caps, as contours_to_brep makes, "
             + "or a solid of six-sided blocks with planar caps, as contours_to_hex_blocks makes"
         )
-    perimeter, length = _block_dimensions(caps)
+    perimeter, length, spoke, spoke_curves = _block_dimensions(caps)
     per_edge = max(1, round(perimeter / 4 / transverse_size))
     along = max(1, round(length / circumferential_size))
+    radial = max(1, round(spoke / transverse_size)) if radial is None else radial
     logger.debug(
-        "Meshing butterfly blocks {} elements per cap edge and {} along, for a middle perimeter of {:.3g} and length {:.3g}",
+        "Meshing butterfly blocks {} elements per arc, {} per spoke, and {} along, for a middle perimeter of {:.3g}, spokes of {:.3g}, "
+        + "and length {:.3g}",
         per_edge,
+        radial,
         along,
         perimeter,
+        spoke,
         length,
     )
     options: dict[str, float | bool] = {"Mesh.ElementOrder": order, "Mesh.SecondOrderIncomplete": incomplete}
     with gmsh_options(options):
         cap_edges = {abs(tag) for _, tag in gmsh.model.getBoundary([(2, cap) for cap in caps], combined=False, oriented=False)}
         for _, curve in gmsh.model.getEntities(1):
-            gmsh.model.mesh.setTransfiniteCurve(curve, (per_edge if curve in cap_edges else along) + 1)
+            count = (radial if curve in spoke_curves else per_edge) if curve in cap_edges else along
+            gmsh.model.mesh.setTransfiniteCurve(curve, count + 1)
         for _, face in gmsh.model.getEntities(2):
             gmsh.model.mesh.setTransfiniteSurface(face)
             gmsh.model.mesh.setRecombine(2, face)
@@ -132,25 +148,41 @@ def _block_mesh(volumes: list[int], caps: list[int], transverse_size: float, cir
         return gmsh_mesh(3, groups)
 
 
-def _block_dimensions(caps: list[int]) -> tuple[float, float]:
-    """Return the butterfly blocks' perimeter midway between the caps and their mean length along the outer faces.
+def _block_dimensions(caps: list[int]) -> tuple[float, float, float, set[int]]:
+    """Return the butterfly blocks' perimeter midway between the caps, their mean length along the outer faces, the spokes' mean length midway, and the spokes' curves on the caps.
 
     Each outer face spans one arc of the boundary from cap to cap; its
-    iso-parameter lines along the meniscus are the longer ones.
+    iso-parameter lines along the meniscus are the longer ones. A spoke face
+    is a face between blocks that shares an edge with an outer face, and its
+    shorter iso-parameter line midway is the spoke there.
     """
-    outer = [face for _, face in gmsh.model.getEntities(2) if face not in caps and len(gmsh.model.getAdjacencies(2, face)[0]) == 1]
-    samples = np.linspace(0.0, 1.0, _BLOCK_SAMPLES)
+    sides = [face for _, face in gmsh.model.getEntities(2) if face not in caps]
+    outer = [face for face in sides if len(gmsh.model.getAdjacencies(2, face)[0]) == 1]
+    outer_curves = {abs(tag) for face in outer for _, tag in gmsh.model.getBoundary([(2, face)], oriented=False)}
+    spokes = [
+        face for face in sides if face not in outer and outer_curves & {abs(tag) for _, tag in gmsh.model.getBoundary([(2, face)], oriented=False)}
+    ]
+    cap_curves = {abs(tag) for _, tag in gmsh.model.getBoundary([(2, cap) for cap in caps], combined=False, oriented=False)}
+    spoke_curves = {abs(tag) for face in spokes for _, tag in gmsh.model.getBoundary([(2, face)], oriented=False)} & cap_curves
     arcs, lengths = [], []
     for face in outer:
-        low, high = (np.asarray(bound) for bound in gmsh.model.getParametrizationBounds(2, face))
-        grid = np.stack(np.meshgrid(low[0] + samples * (high[0] - low[0]), low[1] + samples * (high[1] - low[1]), indexing="ij"), axis=-1)
-        points = np.reshape(gmsh.model.getValue(2, face, grid.reshape(-1).tolist()), (_BLOCK_SAMPLES, _BLOCK_SAMPLES, 3))
-        middle = _BLOCK_SAMPLES // 2
-        first = float(np.linalg.norm(np.diff(points[:, middle], axis=0), axis=1).sum())
-        second = float(np.linalg.norm(np.diff(points[middle], axis=0), axis=1).sum())
-        lengths.append(max(first, second))
-        arcs.append(min(first, second))
-    return float(np.sum(arcs)), float(np.mean(lengths))
+        across, along = _midway_lengths(face)
+        arcs.append(across)
+        lengths.append(along)
+    spoke_lengths = [_midway_lengths(face)[0] for face in spokes]
+    return float(np.sum(arcs)), float(np.mean(lengths)), float(np.mean(spoke_lengths)), spoke_curves
+
+
+def _midway_lengths(face: int) -> tuple[float, float]:
+    """Return the lengths of a face's shorter and longer iso-parameter lines through its parametric middle."""
+    samples = np.linspace(0.0, 1.0, _BLOCK_SAMPLES)
+    low, high = (np.asarray(bound) for bound in gmsh.model.getParametrizationBounds(2, face))
+    grid = np.stack(np.meshgrid(low[0] + samples * (high[0] - low[0]), low[1] + samples * (high[1] - low[1]), indexing="ij"), axis=-1)
+    points = np.reshape(gmsh.model.getValue(2, face, grid.reshape(-1).tolist()), (_BLOCK_SAMPLES, _BLOCK_SAMPLES, 3))
+    middle = _BLOCK_SAMPLES // 2
+    first = float(np.linalg.norm(np.diff(points[:, middle], axis=0), axis=1).sum())
+    second = float(np.linalg.norm(np.diff(points[middle], axis=0), axis=1).sum())
+    return min(first, second), max(first, second)
 
 
 @dataclass(frozen=True)

@@ -84,8 +84,9 @@ DEFAULT_GROOVE_RATIO = 0.25
 _DEFAULT_CAP_OFFSET_RADII = 0.25
 _PIECE_SAMPLES = 20
 _MIN_HEX_POINTS = 8
-# Inner block corners lie this fraction of the way from the section's centroid to the split points.
-_INNER_BLOCK_SCALE = 0.5
+
+DEFAULT_INNER_BLOCK_SCALE = 0.5
+"""Default fraction of the way from a section's centroid to its split points at which the butterfly's inner block corners lie."""
 
 
 def centerline(label_map: sitk.Image, label: int = 1) -> BSpline:
@@ -353,7 +354,7 @@ def _clipped_loft(slices: list[ContourSlice], spline_order: int, planar_caps: bo
         return export_brep()
 
 
-def contours_to_hex_blocks(slices: list[ContourSlice], spline_order: int = 3) -> BRep:
+def contours_to_hex_blocks(slices: list[ContourSlice], spline_order: int = 3, inner_block_scale: float = DEFAULT_INNER_BLOCK_SCALE) -> BRep:
     """Build a planar-capped solid from contour slices as five blocks for hexahedral meshing.
 
     The section is split with a butterfly (O-grid) partition: an inner
@@ -366,7 +367,8 @@ def contours_to_hex_blocks(slices: list[ContourSlice], spline_order: int = 3) ->
     The four split points divide each contour into arcs of equal length,
     rotated to keep them as far as possible from the sharpest turns averaged
     over all slices. Straight spokes run from each split point to a corner of
-    the inner quadrilateral, partway toward the section's centroid.
+    the inner quadrilateral, inner_block_scale of the way from the section's
+    centroid to the split point.
 
     The blocks' faces are B-spline surfaces interpolating the slices with a
     knot vector shared by every face along the curve, so neighboring faces
@@ -379,6 +381,10 @@ def contours_to_hex_blocks(slices: list[ContourSlice], spline_order: int = 3) ->
             with the same number of points.
         spline_order: Polynomial degree of the section curves. The degree along
             the curve is at most 3.
+        inner_block_scale: Fraction of the way from each section's centroid to
+            its split points at which the inner block's corners lie, so smaller
+            values shrink the inner block toward the centerline and lengthen
+            the spokes.
 
     Returns:
         A solid of five blocks, for hexahedral_mesh.
@@ -386,9 +392,12 @@ def contours_to_hex_blocks(slices: list[ContourSlice], spline_order: int = 3) ->
     Raises:
         ValueError: If there are fewer than 2 slices, spline_order is outside
             1 to 25, a contour has too few points for spline_order or fewer
-            than 8, or contours have unequal point counts.
+            than 8, contours have unequal point counts, or inner_block_scale
+            is not between 0 and 1.
     """
     _require_loftable(slices, spline_order)
+    if not 0 < inner_block_scale < 1:
+        raise ValueError(f"inner_block_scale must be between 0 and 1, got {inner_block_scale}")
     if len({len(contour.points) for contour in slices}) > 1:
         raise ValueError("Hexahedral blocks need the same number of points on every contour")
     if len(slices[0].points) < _MIN_HEX_POINTS:
@@ -405,7 +414,7 @@ def contours_to_hex_blocks(slices: list[ContourSlice], spline_order: int = 3) ->
         slice_pieces = [curve(curve.t[0] + samples * (curve.t[-1] - curve.t[0])) for curve in curves]
         centroid = _section_centroid(contour)
         pieces.append(slice_pieces)
-        inner_corners.append([centroid + _INNER_BLOCK_SCALE * (piece[0] - centroid) for piece in slice_pieces])
+        inner_corners.append([centroid + inner_block_scale * (piece[0] - centroid) for piece in slice_pieces])
 
     centers = np.array([contour.center for contour in slices])
     along = open_chord_parameters(centers)

@@ -234,6 +234,18 @@ def test_meniscus_and_cartilage_weigh_aspect_ratios_by_default():
         MeniscusMesh(warp_weight=-1.0)
 
 
+def test_butterfly_inner_block_and_radial_divisions():
+    assert MeniscusBrep().inner_block_scale == 0.5
+    assert MeniscusMesh().radial_divisions is None
+    assert MeniscusMesh.model_validate({"radial_divisions": "none"}).radial_divisions is None
+    assert MeniscusMesh.model_validate({"radial_divisions": "2"}).radial_divisions == 2
+    for scale in (0.0, 1.0):
+        with pytest.raises(pydantic.ValidationError):
+            MeniscusBrep(inner_block_scale=scale)
+    with pytest.raises(pydantic.ValidationError):
+        MeniscusMesh(radial_divisions=0)
+
+
 def test_femoral_cartilage_sections_extend_the_cartilage_settings():
     brep = LabelMapBrep(labels={"femur": 1, "femoral_cartilage": 2}, femoral_cartilage=FemoralCartilageBrep(hex_blocks=True))
 

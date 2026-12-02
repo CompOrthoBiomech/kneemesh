@@ -10,7 +10,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 from kneemesh.cartilage import DEFAULT_SIDE_COSINE
 from kneemesh.disk import BREP_SUFFIXES, MESH_SET_SUFFIXES, SURFACE_SUFFIXES
 from kneemesh.geo.bone import DEFAULT_TRIANGLE_SIZE
-from kneemesh.geo.meniscus import DEFAULT_GROOVE_RATIO
+from kneemesh.geo.meniscus import DEFAULT_GROOVE_RATIO, DEFAULT_INNER_BLOCK_SCALE
 from kneemesh.geo.sheet import (
     DEFAULT_HOLE_THICKNESS,
     DEFAULT_MIN_THICKNESS_HEXAHEDRAL,
@@ -132,6 +132,7 @@ BoneElementType = Literal["tri3", "tri6", "quad4", "quad8", "quad9", "tet4", "te
 """A bone's element shape and node count: 3- or 6-node triangles or 4-, 8-, or 9-node quadrilaterals on its surface, or 4- or 10-node tetrahedra."""
 
 OptionalFloat = Annotated[float | None, BeforeValidator(_none_from_text)]
+OptionalInt = Annotated[int | None, BeforeValidator(_none_from_text)]
 OptionalPath = Annotated[Path | None, BeforeValidator(_none_from_text)]
 LabelValues = Annotated[dict[Structure, int] | None, BeforeValidator(_json_from_text)]
 StructurePaths = Annotated[dict[Structure, Path] | None, BeforeValidator(_json_from_text)]
@@ -296,6 +297,14 @@ class MeniscusBrep(SurfaceBrep):
         + "layout makes the more simulation-ready mesh, or swept_quads, the lofted solid, whose cross-section is meshed "
         + "with unstructured quadrilaterals swept along it. Swept quadrilaterals "
         + "optimized to higher scaled Jacobians and lower aspect ratios on the real menisci, with a quarter of the elements",
+    )
+    inner_block_scale: float = Field(
+        default=DEFAULT_INNER_BLOCK_SCALE,
+        gt=0,
+        lt=1,
+        description="Butterfly hex_blocks only: fraction of the way from each section's centroid to the boundary at which the inner "
+        + "block's corners lie. Smaller values shrink the inner block toward the centerline and lengthen the spokes from the "
+        + "boundary to it; the inner block keeps the boundary arcs' divisions, so its elements shrink with it",
     )
 
     @model_validator(mode="after")
@@ -501,10 +510,17 @@ class MeniscusMesh(StructureMesh):
         default=1.0,
         gt=0,
         description="Target edge length of the hexahedra across the meniscus, in physical units: the swept cross-section's "
-        + "quadrilaterals at its largest section, smaller toward the horns, or a quarter of a butterfly's middle perimeter per cap edge",
+        + "quadrilaterals at its largest section, smaller toward the horns, or a quarter of a butterfly's middle perimeter per "
+        + "boundary arc and the spokes' mean length per spoke",
     )
     circumferential_size: float = Field(
         default=2.0, gt=0, description="Target edge length of the hexahedra along the meniscus, in physical units, through its sections' centroids"
+    )
+    radial_divisions: OptionalInt = Field(
+        default=None,
+        ge=1,
+        description="Butterfly blocks only: hexahedra along each spoke, from the boundary to the inner block, or None to size them "
+        + "by the spokes' length over transverse_size. The inner block's divisions always equal the boundary arcs'",
     )
     optimize: bool = Field(
         default=True,
