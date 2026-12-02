@@ -16,6 +16,7 @@ from kneemesh.mesh_optimization import (
     _local_sizes,
     _move_high_order_nodes,
     _objective,
+    _roughness,
     _untangling_objective,
     _warp_objective,
     element_quality,
@@ -245,6 +246,59 @@ def test_aspect_weight_must_not_be_negative():
 def test_warp_weight_must_not_be_negative():
     with pytest.raises(ValueError, match="warp_weight"):
         optimize_hexahedral_mesh(cube_grid(2), warp_weight=-1.0)
+
+
+def test_roughness_weight_must_not_be_negative():
+    with pytest.raises(ValueError, match="roughness_weight"):
+        optimize_hexahedral_mesh(cube_grid(2), roughness_weight=-1.0)
+
+
+def grid_roughness(mesh):
+    corners = _hexahedron_corners(mesh)
+    return _roughness(_constraints(mesh.nodes, corners, 0.1, 0.5, 40.0), corners, 2.0)
+
+
+def test_roughness_gradient_matches_finite_differences():
+    mesh = cube_grid(4)
+    roughness = grid_roughness(mesh)
+    rng = np.random.default_rng(3)
+    nodes = mesh.nodes + rng.uniform(-0.02, 0.02, mesh.nodes.shape)
+    change = rng.uniform(-1, 1, mesh.nodes.shape)
+    _, gradient = roughness.objective(nodes)
+
+    step = 1e-5
+    difference = (roughness.objective(nodes + step * change)[0] - roughness.objective(nodes - step * change)[0]) / (2 * step)
+
+    assert np.sum(gradient * change) == pytest.approx(difference, rel=1e-6)
+
+
+def test_roughness_ignores_sliding_and_even_offsets_and_falls_as_a_dent_spreads():
+    mesh = cube_grid(6)
+    roughness = grid_roughness(mesh)
+    x, y, z = mesh.nodes.T
+    top = np.isclose(z, 1.0)
+
+    def energy(heights, along=0.0):
+        return roughness.objective(mesh.nodes + np.column_stack((np.full(len(x), along), np.zeros(len(x)), np.where(top, heights, 0.0))))[0]
+
+    middle = np.isclose(x, 0.5) & np.isclose(y, 0.5)
+    single = energy(0.02 * middle)
+    spread = energy(0.02 * np.sin(np.pi * x) * np.sin(np.pi * y))
+
+    # Moving the whole cube, or its top along its rim's plane, offsets every surface evenly.
+    assert roughness.objective(mesh.nodes + np.array([0.01, 0.02, 0.03]))[0] == pytest.approx(0.0, abs=1e-12)
+    assert 0 < spread < single / 2
+
+
+def test_roughness_weight_smooths_the_offsets(real_label):
+    surface = smooth_isocontour(extract_isocontour(signed_distance_field(real_label)))
+    mesh = hexahedral_mesh(contours_to_hex_blocks(slice_isocontour(surface, centerline(real_label), 5.0)), 1.5, 3.0)
+    roughness = grid_roughness(mesh)
+
+    rough, smooth = (optimize_hexahedral_mesh(mesh, surface_deviation=0.03, warp_weight=50.0, roughness_weight=weight) for weight in (0.0, 300.0))
+
+    assert roughness.objective(smooth.nodes)[0] < 0.7 * roughness.objective(rough.nodes)[0]
+    assert mesh_quality(smooth).minimum > mesh_quality(rough).minimum - 0.05
 
 
 def test_surface_warps_are_zero_for_flat_faces_and_grow_with_a_lifted_corner():

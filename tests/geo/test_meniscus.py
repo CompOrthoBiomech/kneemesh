@@ -21,6 +21,7 @@ from kneemesh.geo.meniscus import (
     contours_to_brep,
     contours_to_hex_blocks,
     slice_isocontour,
+    smooth_contours,
 )
 from kneemesh.segmentation import assemble_label_maps
 from kneemesh.vol import (
@@ -366,6 +367,7 @@ def test_slice_rejects_curve_that_misses_the_mesh(meniscus_mesh):
         ({"spacing": -1.0}, "must be positive"),
         ({"spacing": 5.0, "points_per_slice": 2}, "at least 3"),
         ({"spacing": 5.0, "groove_ratio": -0.1}, "must not be negative"),
+        ({"spacing": 5.0, "smoothing_length": -1.0}, "must not be negative"),
     ],
 )
 def test_slice_rejects_invalid_arguments(meniscus_mesh, meniscus_centerline, arguments, message):
@@ -763,3 +765,60 @@ def test_clipped_loft_rejects_smooth_caps_and_mixed_contours(meniscus_clipped_sl
         contours_to_brep(meniscus_clipped_slices, cap="smooth")
     with pytest.raises(ValueError, match="clipped alike"):
         contours_to_brep([*meniscus_clipped_slices[:3], *meniscus_slices[3:]], cap="planar")
+
+
+def scaled_contours(slices, factors):
+    """The slices with each contour scaled about its center by its factor."""
+    return [
+        replace(contour, points=contour.center + factor * (contour.points - contour.center)) for contour, factor in zip(slices, factors, strict=True)
+    ]
+
+
+def uniform_contours(slices):
+    """The slices with the middle one's section in every plane."""
+    middle = slices[len(slices) // 2]
+    u, v = (middle.points - middle.center) @ middle.u_axis, (middle.points - middle.center) @ middle.v_axis
+    return [replace(contour, points=contour.center + np.outer(u, contour.u_axis) + np.outer(v, contour.v_axis)) for contour in slices]
+
+
+def test_smoothing_contours_flattens_waves_between_slices_and_keeps_tapers(meniscus_slices):
+    uniform = uniform_contours(meniscus_slices)
+    taper = np.linspace(0.8, 1.2, len(uniform))
+    tapered = scaled_contours(uniform, taper)
+    wavy = scaled_contours(uniform, taper + 0.05 * (-1.0) ** np.arange(len(uniform)))
+
+    kept, smoothed = smooth_contours(tapered, 3.0), smooth_contours(wavy, 3.0)
+
+    def largest(first, second):
+        return max(np.linalg.norm(a.points - b.points, axis=1).max() for a, b in zip(first, second, strict=True))
+
+    # Centers are chords of a curve apart, nearly evenly, so a linear taper is kept nearly exactly.
+    assert largest(kept, tapered) < 0.01
+    # A zigzag between slices 5 apart is scaled by 1 / (1 + (2 * 3 / 5)^4), about a third, away from the ends.
+    assert largest(smoothed[3:-3], tapered[3:-3]) < 0.36 * largest(wavy[3:-3], tapered[3:-3])
+    for contour in smoothed:
+        np.testing.assert_allclose((contour.points - contour.center) @ contour.normal, 0.0, atol=1e-9)
+
+
+def test_smoothing_contours_by_zero_returns_them(meniscus_slices):
+    assert smooth_contours(meniscus_slices, 0.0) is meniscus_slices
+
+
+def test_smoothing_contours_keeps_clipped_cuts_straight(meniscus_clipped_slices):
+    for contour in smooth_contours(meniscus_clipped_slices, 3.0):
+        assert contour.straight_from is not None
+        cut = contour.points[[*range(contour.straight_from, len(contour.points)), 0]]
+        np.testing.assert_allclose(cut, np.linspace(cut[0], cut[-1], len(cut)), atol=1e-5)
+
+
+def test_smoothing_real_contours_halves_their_waviness_and_keeps_their_area(real_label):
+    surface = smooth_isocontour(extract_isocontour(signed_distance_field(real_label)))
+    curve = centerline(real_label)
+    rough, smooth = (slice_isocontour(surface, curve, 5.0, smoothing_length=length) for length in (0.0, 3.0))
+
+    def waviness(slices):
+        points = np.array([contour.points for contour in slices])
+        return np.sqrt(np.mean((points[:-4] - 4 * points[1:-3] + 6 * points[2:-2] - 4 * points[3:-1] + points[4:]) ** 2))
+
+    assert waviness(smooth) < 0.7 * waviness(rough)
+    assert sum(contour.area for contour in smooth) == pytest.approx(sum(contour.area for contour in rough), rel=0.02)

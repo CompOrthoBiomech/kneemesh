@@ -16,7 +16,10 @@ Up to three strategies run in turn on the hexahedra's corner nodes:
    elements; the aspect term holds their edge lengths in proportion. A
    third term, warp_weight times the sum over the boundary quadrilaterals of
    their squared normalized out-of-plane volume, flattens warped faces on the
-   surface, which corner measures cannot see.
+   surface, which corner measures cannot see. A fourth, roughness_weight
+   times the sum of the surface nodes' squared differences between their
+   offset off the surface and their neighbors' mean, spreads each offset
+   smoothly over the nodes around it, so none is left as a dent or bump.
 
 High-order hexahedra are also measured at the points of the Gauss rules
 simulations integrate them with, where their curved edges can invert an
@@ -288,6 +291,47 @@ class _Constraints:
         offsets[edge] = edge_offsets[edge]
         offsets[self.kind == _FIXED] = 0.0
         return self.place_lines(self.origin + offsets)
+
+
+@dataclass(frozen=True, eq=False)
+class _Roughness:
+    """The roughness of the surface nodes' offsets: how far each node's, over its local size, differs from the mean of its neighbors'.
+
+    Like a thin plate's bending, it is 0 where the offsets are constant or
+    change evenly across the surface and largest for a node moved alone.
+    """
+
+    weight: float
+    origin: np.ndarray  # (N, 3) starting positions
+    operator: sparse.csr_array  # (N, 3N) from the nodes' flattened displacements to each surface node's difference, 0 for the others
+
+    def objective(self, nodes: np.ndarray) -> tuple[float, np.ndarray]:
+        """Return the weighted sum of squared differences and its gradient."""
+        differences = self.operator @ (nodes - self.origin).ravel()
+        return self.weight * float(differences @ differences), 2 * self.weight * (self.operator.T @ differences).reshape(-1, 3)
+
+
+def _roughness(constraints: _Constraints, corners: np.ndarray, weight: float) -> _Roughness:
+    """Return the roughness of offsets off the surface, each surface neighbor's along its own normal.
+
+    A neighbor on a feature edge counts by its offset off the edge's line
+    along the surface node's normal, since sliding along the edge is no
+    offset, and a fixed one as 0.
+    """
+    count = len(constraints.kind)
+    surface = np.flatnonzero(constraints.kind == _SURFACE)
+    pairs = np.vstack((constraints.boundary_edges, constraints.boundary_edges[:, ::-1]))
+    nodes, neighbors = pairs[constraints.kind[pairs[:, 0]] == _SURFACE].T
+    normals, directions = constraints.direction[nodes], constraints.direction[neighbors]
+    off_edge = normals - np.einsum("ij,ij->i", normals, directions)[:, None] * directions
+    neighbor_normals = np.where((constraints.kind[neighbors] == _SURFACE)[:, None], directions, off_edge)
+    sizes = _local_sizes(constraints.origin, corners)
+    shares = 1 / (np.bincount(nodes, minlength=count)[nodes] * sizes[nodes])
+    values = np.concatenate((constraints.direction[surface] / sizes[surface, None], -shares[:, None] * neighbor_normals))
+    rows = np.concatenate((surface, nodes))
+    columns = np.concatenate((surface, neighbors))
+    operator = sparse.csr_array((values.ravel(), (np.repeat(rows, 3), (3 * columns[:, None] + np.arange(3)).ravel())), shape=(count, 3 * count))
+    return _Roughness(weight, constraints.origin, operator)
 
 
 def scaled_jacobians(mesh: Mesh) -> np.ndarray:
@@ -566,13 +610,16 @@ def optimize_hexahedral_mesh(
     preserve_volume: bool = True,
     aspect_weight: float = 0.0,
     warp_weight: float = 0.0,
+    roughness_weight: float = 0.0,
 ) -> Mesh:
     """Move a hexahedral mesh's nodes to raise its scaled Jacobians, keeping connectivity.
 
     Smart Laplacian smoothing runs first, then optimization of the sum of
     1 / SJ over every element corner plus aspect_weight times the sum of their
     squared Frobenius aspect ratios, plus warp_weight times the sum of the
-    boundary quadrilaterals' squared warp measures (_warp_objective). Optimization needs every element valid,
+    boundary quadrilaterals' squared warp measures (_warp_objective) and
+    roughness_weight times the roughness of the surface nodes' offsets
+    (_Roughness). Optimization needs every element valid,
     so if smoothing leaves any corner's scaled Jacobian below 0.01, inverted
     or nearly, the mesh is untangled first, by raising every corner's toward
     0.2 until all reach 0.01, and optimization is skipped with a warning if
@@ -616,6 +663,11 @@ def optimize_hexahedral_mesh(
             centerline.
         warp_weight: Weight of the boundary quadrilaterals' warp against
             1 / SJ, per quadrilateral. 0 leaves warped faces as they are.
+        roughness_weight: Weight against 1 / SJ, per surface node, of the
+            squared difference between its offset off the surface and its
+            neighbors' mean, over its local size. It spreads offsets smoothly
+            over the surface; surface_deviation limits how large they are. 0
+            lets each node move off on its own.
 
     Returns:
         A new Mesh with the same connectivity and moved nodes. High-order
@@ -632,8 +684,10 @@ def optimize_hexahedral_mesh(
         raise ValueError(f"Surface allowances must not be negative, got {surface_deviation} and {surface_travel}")
     if not 0 < feature_angle < 180:
         raise ValueError(f"feature_angle must be between 0 and 180 degrees, got {feature_angle}")
-    if aspect_weight < 0 or warp_weight < 0:
-        raise ValueError(f"aspect_weight and warp_weight must not be negative, got {aspect_weight} and {warp_weight}")
+    if aspect_weight < 0 or warp_weight < 0 or roughness_weight < 0:
+        raise ValueError(
+            f"aspect_weight, warp_weight, and roughness_weight must not be negative, got {aspect_weight}, {warp_weight}, and {roughness_weight}"
+        )
 
     corners = _hexahedron_corners(mesh)
     samples = _gauss_samples(mesh)
@@ -649,7 +703,8 @@ def optimize_hexahedral_mesh(
             logger.warning("Skipping optimization because untangling left inverted elements")
         else:
             faces = _boundary_faces(corners) if warp_weight else None
-            positions = _optimize(positions, corners, constraints, optimization_iterations, aspect_weight, faces, warp_weight, samples)
+            roughness = _roughness(constraints, corners, roughness_weight) if roughness_weight else None
+            positions = _optimize(positions, corners, constraints, optimization_iterations, aspect_weight, faces, warp_weight, samples, roughness)
 
     result = replace(mesh, nodes=_move_high_order_nodes(mesh, corners, positions))
     after = mesh_quality(result)
@@ -814,17 +869,26 @@ def _optimize(
     faces: np.ndarray | None = None,
     warp_weight: float = 0.0,
     samples: Sequence[_GaussSamples] = (),
+    roughness: _Roughness | None = None,
 ) -> np.ndarray:
-    """Minimize the objective by projected gradient descent with backtracking."""
+    """Minimize the objective, plus the offsets' roughness, by projected gradient descent with backtracking."""
+
+    def objective(nodes: np.ndarray) -> tuple[float, np.ndarray]:
+        energy, gradient = _objective(nodes, corners, aspect_weight, faces, warp_weight, samples)
+        if roughness is None or not np.isfinite(energy):
+            return energy, gradient
+        rough_energy, rough_gradient = roughness.objective(nodes)
+        return energy + rough_energy, gradient + rough_gradient
+
     # Scaling each node's step by its local size squared makes the step dimensionless.
     scale = _local_sizes(constraints.origin, corners)[:, None] ** 2
-    energy, gradient = _objective(positions, corners, aspect_weight, faces, warp_weight, samples)
+    energy, gradient = objective(positions)
     step = _INITIAL_STEP
     for iteration in range(iterations):
         direction = scale * constraints.line_gradient(gradient)
         while step >= _MIN_STEP:
             trial = constraints.project(positions - step * direction)
-            trial_energy, trial_gradient = _objective(trial, corners, aspect_weight, faces, warp_weight, samples)
+            trial_energy, trial_gradient = objective(trial)
             if trial_energy < energy:
                 break
             step /= 2

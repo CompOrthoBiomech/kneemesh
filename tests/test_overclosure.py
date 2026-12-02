@@ -11,6 +11,7 @@ from kneemesh.geo.sheet import PlaneFrame, sheet_to_brep
 from kneemesh.overclosure import (
     Adjustable,
     Obstacle,
+    _SmoothMoves,
     brep_boundary,
     push_meniscus_out,
     push_surface_out,
@@ -119,6 +120,40 @@ def test_clipped_meniscus_cut_stays_straight(meniscus_clipped_slices, meniscus_c
         direction = (cut[-1] - cut[0]) / np.linalg.norm(cut[-1] - cut[0])
         offsets = (cut - cut[0]) - np.outer((cut - cut[0]) @ direction, direction)
         assert np.abs(offsets).max() < 1e-9
+
+
+def test_meniscus_moves_smoothly_out_of_an_obstacle(meniscus_slices, meniscus_solid):
+    obstacle = bump_under(Obstacle(brep_boundary(meniscus_solid)))
+
+    def moves(length):
+        slices, brep = push_meniscus_out(meniscus_slices, lambda moved: contours_to_brep(moved, cap="planar"), [obstacle], smoothing_length=length)
+        assert overlap(obstacle, Obstacle(brep_boundary(brep))) < 0.01
+        return np.array([after.points - before.points for before, after in zip(meniscus_slices, slices, strict=True)])
+
+    dented, smooth = moves(0.0), moves(3.0)
+
+    # The steepest change of the moves between neighboring points is an edge around the dent.
+    def steepest(field):
+        return np.linalg.norm(field - np.roll(field, 1, axis=1), axis=2).max()
+
+    assert steepest(smooth) < 0.75 * steepest(dented)
+    # The moves fade within a few smoothing lengths: the far side of the meniscus stays.
+    assert np.linalg.norm(smooth[[0, -1]], axis=2).max() < 0.01
+
+
+def test_squeezed_meniscus_shares_opposite_demands(meniscus_slices):
+    field = _SmoothMoves(meniscus_slices, 3.0)
+    moves = np.zeros((sum(len(contour.points) for contour in meniscus_slices), 3))
+    point = 5 * len(meniscus_slices[0].points) + 3
+    moves[point] = 0.3 * meniscus_slices[5].v_axis
+    field.demand(moves)
+    first = field.moved()[5].points[3] - meniscus_slices[5].points[3]
+    field.demand(-2 * moves)
+    second = field.moved()[5].points[3] - meniscus_slices[5].points[3]
+
+    assert first @ meniscus_slices[5].v_axis == pytest.approx(0.3, abs=0.001)
+    # It cannot lie both 0.3 up and 0.3 down, so it ends between them.
+    assert second @ meniscus_slices[5].v_axis == pytest.approx(0.0, abs=0.01)
 
 
 def facing_sheet(sheet, overlap_depth):

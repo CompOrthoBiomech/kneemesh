@@ -33,6 +33,7 @@ from kneemesh.mesh_optimization import (
     DEFAULT_SURFACE_DEVIATION,
     DEFAULT_SURFACE_TRAVEL,
 )
+from kneemesh.overclosure import DEFAULT_OVERCLOSURE_SMOOTHING
 from kneemesh.segmentation import DEFAULT_PADDING_VOXELS, Interpolator
 from kneemesh.tet_meshing import Algorithm2D, Algorithm3D
 from kneemesh.vol import DEFAULT_SMOOTHING_ITERATIONS, DEFAULT_SMOOTHING_PASS_BAND
@@ -259,6 +260,10 @@ type MeniscusHexDesign = Literal["swept_quads", "butterfly"]
 """The solid a meniscus's hexahedra are made from: the lofted solid to sweep quadrilaterals through, or five butterfly blocks."""
 
 
+DEFAULT_SLICE_SMOOTHING = 3.0
+"""Default length scale, in physical units, over which a meniscus's sections are smoothed along its centerline."""
+
+
 class MeniscusBrep(SurfaceBrep):
     """Settings for building the lateral and medial meniscus B-reps, with the defaults of each step."""
 
@@ -290,6 +295,14 @@ class MeniscusBrep(SurfaceBrep):
         description="Depth, as a fraction of its width, up to which a concavity of a section is treated as noise and filled in to "
         + "the section's convex hull, partly filled up to twice that. The real menisci's grooves are at most 0.15 of their width "
         + "deep, at most 1.1 mm. 0 keeps every concavity",
+    )
+    slice_smoothing: float = Field(
+        default=DEFAULT_SLICE_SMOOTHING,
+        ge=0,
+        description="Length scale in physical units over which to smooth the sections along the centerline, flattening the surface's "
+        + "waviness from slice to slice, which roughens contact, while keeping ridges and thickness. Waves about 6 times as long are "
+        + "halved and longer ones kept. 3 roughly halves the waviness of real menisci sliced every 5 mm, changing their mean thickness by at most 0.04 mm and "
+        + "moving points by about 0.1 mm, up to 0.8 at the horns. 0 does not smooth",
     )
     hex_design: MeniscusHexDesign = Field(
         default="butterfly",
@@ -489,6 +502,13 @@ class StructureMesh(BaseConfig):
         description="Weight, per boundary quadrilateral, of its warp out of plane against 1 / scaled Jacobian when optimizing. "
         + "0 leaves warped surface faces, which scaled Jacobians and aspect ratios do not measure, as they are",
     )
+    roughness_weight: float = Field(
+        default=0.0,
+        ge=0,
+        description="Weight, per surface node, of the difference between its offset off the surface and its neighbors' against "
+        + "1 / scaled Jacobian when optimizing, which spreads offsets smoothly rather than leaving dents; surface_deviation limits "
+        + "their size. 0 lets each node move off on its own",
+    )
 
 
 DEFAULT_MENISCUS_ASPECT_WEIGHT = 0.02
@@ -496,6 +516,12 @@ DEFAULT_MENISCUS_ASPECT_WEIGHT = 0.02
 
 DEFAULT_MENISCUS_WARP_WEIGHT = 50.0
 """Default weight of the surface quadrilaterals' warp when optimizing meniscus hexahedra."""
+
+DEFAULT_MENISCUS_SURFACE_DEVIATION = 0.03
+"""Default distance, as a fraction of the local element size, meniscus surface nodes may move off the surface when optimizing."""
+
+DEFAULT_MENISCUS_ROUGHNESS_WEIGHT = 100.0
+"""Default weight of the roughness of the surface nodes' offsets when optimizing meniscus hexahedra."""
 
 
 class MeniscusMesh(StructureMesh):
@@ -540,6 +566,20 @@ class MeniscusMesh(StructureMesh):
         + "Tuned for the default butterfly blocks: at 50 the real menisci's 99th percentile of surface warp fell from 20-33 "
         + "degrees to 17-23 at the same or higher minimum scaled Jacobians, the mean falling at most 0.025; from 100 the mean "
         + "falls faster. Swept hexahedra were tuned at 30. 0 leaves the surface crumpled where the sections change shape",
+    )
+    surface_deviation: float = Field(
+        default=DEFAULT_MENISCUS_SURFACE_DEVIATION,
+        ge=0,
+        description="How far boundary nodes may move off the surface when optimizing, as a fraction of the local element size. The "
+        + "menisci's surfaces are in contact, so it is small: at 0.1 real menisci's nodes at 1 mm moved up to 0.21 mm into the "
+        + "cartilage, at 0.03 at most 0.09 mm, for minimum scaled Jacobians about 0.05 lower",
+    )
+    roughness_weight: float = Field(
+        default=DEFAULT_MENISCUS_ROUGHNESS_WEIGHT,
+        ge=0,
+        description="Weight, per surface node, of the difference between its offset off the surface and its neighbors' against "
+        + "1 / scaled Jacobian when optimizing, which spreads offsets smoothly rather than leaving dents. At 100 it cut the roughness "
+        + "of the real menisci's offsets by 30% at the same minimum scaled Jacobians; from 200 the mean falls. 0 lets each node move off on its own",
     )
 
 
@@ -608,12 +648,19 @@ class OverclosureBrep(BaseConfig):
     meniscus and bone and never moves for them. Where two cartilages overlap,
     both articular sides are lowered toward their bones, each by its share
     of the two local thicknesses, whatever their order. A meniscus moves its
-    contour points out within their slice planes and is lofted again, keeping
-    its caps and hexahedral blocks; a bone moves its surface's vertices.
+    contour points out within their slice planes, smoothly, and is lofted
+    again, keeping its caps and hexahedral blocks; a bone moves its surface's
+    vertices.
     """
 
     enabled: bool = Field(default=False, description="Move overlapping structures apart after building them all")
     clearance: float = Field(default=0.0, ge=0, description="Gap left between structures moved apart, in physical units. 0 leaves them touching")
+    smoothing_length: float = Field(
+        default=DEFAULT_OVERCLOSURE_SMOOTHING,
+        ge=0,
+        description="Length scale in physical units over which a meniscus's moves fade around where it overlapped, so its surface is not "
+        + "dented there. 0 moves only the points that overlap",
+    )
     priority: StructureList = Field(
         default_factory=lambda: list(DEFAULT_OVERCLOSURE_PRIORITY),
         description="Every structure, from the one kept in place first to the one moved first, as JSON such as "

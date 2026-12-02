@@ -15,7 +15,8 @@
   "output_directory": "examples",
   "meniscus": {
     "hex_blocks": true,
-    "hex_design": "butterfly"
+    "hex_design": "butterfly",
+    "slice_smoothing": 3.0
   },
   "cartilage": {
     "hex_blocks": true

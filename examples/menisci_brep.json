@@ -5,5 +5,8 @@
   },
   "assembled_label_map": "examples/menisci.nrrd",
   "output": "_tet.brep",
-  "output_directory": "examples"
+  "output_directory": "examples",
+  "meniscus": {
+    "slice_smoothing": 3.0
+  }
 }

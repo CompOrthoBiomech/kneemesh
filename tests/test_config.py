@@ -21,6 +21,7 @@ from kneemesh.config import (
     MeniscusMesh,
     OverclosureBrep,
 )
+from kneemesh.overclosure import DEFAULT_OVERCLOSURE_SMOOTHING
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 
@@ -228,6 +229,14 @@ def test_meniscus_and_cartilage_weigh_aspect_ratios_by_default():
     assert CartilageMesh().aspect_weight == 0.5
     assert MeniscusMesh().warp_weight == 50.0
     assert CartilageMesh().warp_weight == 0.0
+
+
+def test_menisci_default_to_smooth_contact_surfaces():
+    assert MeniscusBrep().slice_smoothing == 3.0
+    assert MeniscusMesh().surface_deviation == 0.03
+    assert MeniscusMesh().roughness_weight == 100.0
+    assert CartilageMesh().surface_deviation == 0.1
+    assert CartilageMesh().roughness_weight == 0.0
     with pytest.raises(pydantic.ValidationError):
         CartilageMesh(aspect_weight=-1.0)
     with pytest.raises(pydantic.ValidationError):
@@ -429,6 +438,7 @@ def test_overclosure_is_off_by_default_and_ranks_cartilage_first():
 
     assert not overclosure.enabled
     assert overclosure.clearance == 0.0
+    assert overclosure.smoothing_length == DEFAULT_OVERCLOSURE_SMOOTHING
     assert overclosure.priority == list(DEFAULT_OVERCLOSURE_PRIORITY)
     assert sorted(overclosure.priority) == sorted(STRUCTURES)
 

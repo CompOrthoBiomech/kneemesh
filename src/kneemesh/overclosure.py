@@ -12,9 +12,9 @@ cartilages 0.15 mm into their bones, and the femoral and tibial cartilages
   sheets rebuilt (geo.sheet.lower_articular).
 - Every other structure, in priority order, is pushed out of the union of
   every structure ranked above it: a meniscus by moving its contour points
-  out within their slice planes and lofting them again, which keeps its
-  planar caps and both hexahedral designs, and a bone by moving its surface's
-  vertices.
+  out within their slice planes, by a smooth field of moves so its surface
+  gets no dents, and lofting them again, which keeps its planar caps and both
+  hexahedral designs, and a bone by moving its surface's vertices.
 
 Overlaps are measured against each B-rep's outer boundary, triangulated
 finely (brep_boundary), and each bone's surface.
@@ -26,6 +26,9 @@ from dataclasses import dataclass, replace
 import gmsh
 import numpy as np
 from loguru import logger
+from scipy.optimize import nnls
+from scipy.sparse import block_diag, csc_array, eye_array, kron, vstack
+from scipy.sparse.linalg import splu
 from scipy.spatial import KDTree
 from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 from vtkmodules.vtkCommonCore import vtkPoints
@@ -34,6 +37,7 @@ from vtkmodules.vtkFiltersCore import vtkCleanPolyData, vtkImplicitPolyDataDista
 
 from kneemesh.brep import BRep, gmsh_session
 from kneemesh.geo.bone import surface_arrays
+from kneemesh.geo.meniscus import second_differences
 from kneemesh.geo.sheet import CartilageSheet, lower_articular, sheet_to_brep, surface_grid
 from kneemesh.tet_meshing import gmsh_options, import_solid
 from kneemesh.vol import ContourSlice
@@ -53,6 +57,15 @@ _NEIGHBOR_REACH = 0.75
 # A contour point's push is projected into its slice's plane; projections shorter than this fraction of the push
 # are lengthened only as far as it, so a push nearly along the curve cannot fling a point across the section.
 _MIN_IN_PLANE = 0.3
+# A meniscus's smooth moves bend freely around the section at a ridge: where a contour turns this many degrees at a
+# point, the moves' bending there counts half, falling with the turn's fourth power.
+_RIDGE_TURN = 20.0
+# Compliance of the demands on a meniscus's smooth moves, relative to the moves' own: opposite demands, where the
+# meniscus is squeezed between two structures, then share the shortfall instead of having no solution.
+_DEMAND_COMPLIANCE = 1e-3
+
+DEFAULT_OVERCLOSURE_SMOOTHING = 3.0
+"""Default length scale, in physical units, over which a meniscus's moves out of other structures fade (see push_meniscus_out)."""
 # Overlap left after moving, in physical units, above which a warning is logged: below it lies within the
 # tessellations' accuracy, a few thousandths of a millimeter on the example knee.
 _RESIDUAL_WARNING = 0.01
@@ -193,7 +206,9 @@ def surface_obstacle(geometry: BRep | vtkPolyData) -> Obstacle:
     return Obstacle(brep_boundary(geometry) if isinstance(geometry, BRep) else geometry)
 
 
-def resolve_overclosure(structures: Mapping[str, Adjustable], priority: Sequence[str], clearance: float = 0.0) -> dict[str, Adjustable]:
+def resolve_overclosure(
+    structures: Mapping[str, Adjustable], priority: Sequence[str], clearance: float = 0.0, smoothing_length: float = DEFAULT_OVERCLOSURE_SMOOTHING
+) -> dict[str, Adjustable]:
     """Move overlapping structures apart, leaving clearance between them.
 
     Cartilages, those with a sheet, share each overlap between them by
@@ -201,7 +216,7 @@ def resolve_overclosure(structures: Mapping[str, Adjustable], priority: Sequence
     priority order, highest first, is pushed out of every structure ranked
     above it, as moved. A structure missing from priority, or a B-rep with
     neither sheet nor slices, is never moved, but still pushes others ranked
-    below it.
+    below it. Menisci move smoothly, over smoothing_length (push_meniscus_out).
 
     Returns:
         Every structure, moved where it overlapped.
@@ -224,7 +239,7 @@ def resolve_overclosure(structures: Mapping[str, Adjustable], priority: Sequence
             for other in above:
                 if other not in obstacles:
                     obstacles[other] = surface_obstacle(resolved[other].geometry)
-            resolved[name] = _push_out(name, resolved[name], {other: obstacles[other] for other in above}, clearance)
+            resolved[name] = _push_out(name, resolved[name], {other: obstacles[other] for other in above}, clearance, smoothing_length)
     return resolved
 
 
@@ -254,24 +269,41 @@ def push_surface_out(surface: vtkPolyData, obstacles: Sequence[Obstacle], cleara
 
 
 def push_meniscus_out(
-    slices: list[ContourSlice], loft: Callable[[list[ContourSlice]], BRep], obstacles: Sequence[Obstacle], clearance: float = 0.0
+    slices: list[ContourSlice],
+    loft: Callable[[list[ContourSlice]], BRep],
+    obstacles: Sequence[Obstacle],
+    clearance: float = 0.0,
+    smoothing_length: float = DEFAULT_OVERCLOSURE_SMOOTHING,
 ) -> tuple[list[ContourSlice], BRep]:
     """Move a meniscus's contours so its loft lies clearance outside the obstacles, lofting them again in rounds.
 
-    Each contour point moves within its slice's plane (_move_contours). The
-    loft interpolates the contours but can still reach into an obstacle
-    between them, so each round also measures the lofted boundary, both its
-    points inside obstacles and obstacles' points inside it, and those
-    moves also move the contour points around them that face them (_spread).
+    Each contour point moves within its slice's plane. The loft interpolates
+    the contours but can still reach into an obstacle between them, so each
+    round also measures the lofted boundary, both its points inside
+    obstacles and obstacles' points inside it, and those demand moves of the
+    contour points around them that face them (_spread).
+
+    Moving only the points with demands would dent the surface, with an edge
+    around each dent. Instead every point moves by the smoothest field of
+    moves that meets the demands of every round so far (_SmoothMoves), which
+    fades over about smoothing_length around them. The moves are always
+    taken from the original contours, so rounds do not add up their edges.
+
+    Args:
+        slices: The contours the meniscus was lofted through.
+        loft: Builds its B-rep from contours.
+        obstacles: The structures to leave.
+        clearance: Gap to leave, in physical units.
+        smoothing_length: Length scale of the moves, in physical units. 0 moves only the points with demands.
 
     Returns:
         The moved contours and their loft.
     """
     reach = _NEIGHBOR_REACH * _contour_spacing(slices)
-    sizes = [len(contour.points) for contour in slices]
-    brep = loft(slices)
+    field = _SmoothMoves(slices, smoothing_length)
+    moved, brep = slices, loft(slices)
     for _ in range(_LOFT_ROUNDS):
-        points = np.vstack([contour.points for contour in slices])
+        points = np.vstack([contour.points for contour in moved])
         boundary = Obstacle(brep_boundary(brep))
         pushes = _combined_pushes(points, obstacles, clearance)
         boundary_points = boundary.points
@@ -281,12 +313,116 @@ def push_meniscus_out(
         locations, demands = np.vstack((boundary_points[pushed], locations)), np.vstack((boundary_pushes[pushed], demands))
         if not pushes.any() and not len(demands):
             break
-        normals = np.vstack([_outward_normals(contour) for contour in slices])
-        moves = _spread(points, normals, pushes, locations, demands, reach)
-        slices = _move_contours(slices, np.split(moves, np.cumsum(sizes)[:-1]))
-        brep = loft(slices)
-        logger.debug("Moved {} contour points by up to {:.3g} and lofted them again", *_move_summary(points, points + moves))
-    return slices, brep
+        normals = np.vstack([_outward_normals(contour) for contour in moved])
+        field.demand(_spread(points, normals, pushes, locations, demands, reach))
+        moved = field.moved()
+        brep = loft(moved)
+        logger.debug(
+            "Moved {} contour points by up to {:.3g} and lofted them again", *_move_summary(points, np.vstack([contour.points for contour in moved]))
+        )
+    return moved, brep
+
+
+class _SmoothMoves:
+    """The smoothest in-plane moves of a meniscus's contour points that meet demands on some of them.
+
+    The moves minimize the sum of their squares plus length^4 times that of
+    their second derivatives along the curve and around the sections, as a
+    thin plate's bending, subject to each demand: that a point move at least
+    so far in a direction. Around a section the bending counts less where
+    the contour turns sharply (_RIDGE_TURN), so that pushing the lower side
+    up does not push the upper side with it across the thin inner edge.
+
+    A clipped contour's cut moves with its two corners, so it stays straight.
+    """
+
+    def __init__(self, slices: list[ContourSlice], length: float) -> None:
+        self._slices: list[ContourSlice] = slices
+        self._u: np.ndarray = np.repeat([contour.u_axis for contour in slices], [len(contour.points) for contour in slices], axis=0)
+        self._v: np.ndarray = np.repeat([contour.v_axis for contour in slices], [len(contour.points) for contour in slices], axis=0)
+        # Moves of every point from those of the free ones, which leave out the inside of the cuts.
+        self._free: csc_array = csc_array(kron(eye_array(len(slices)), _cut_interpolation(slices[0])))
+        bending = length**2 * (_bending(slices) @ self._free)
+        self._solve: Callable[[np.ndarray], np.ndarray] = splu(csc_array(self._free.T @ self._free + bending.T @ bending)).solve
+        self._moves: np.ndarray = np.zeros((len(self._u), 2))
+        self._points: np.ndarray = np.zeros(0, dtype=np.int64)
+        self._directions: np.ndarray = np.zeros((0, 2))
+        self._amounts: np.ndarray = np.zeros(0)
+
+    def demand(self, moves: np.ndarray) -> None:
+        """Demand that each point with a nonzero (N, 3) move go at least that much farther along it than now, and solve for the moves.
+
+        A point can only go along its plane, so it goes farther there, as
+        far as _MIN_IN_PLANE allows.
+        """
+        lengths = np.linalg.norm(moves, axis=1)
+        points = np.flatnonzero(lengths)
+        in_plane = np.column_stack((np.einsum("ij,ij->i", moves, self._u), np.einsum("ij,ij->i", moves, self._v)))[points]
+        planar = np.linalg.norm(in_plane, axis=1)
+        points, in_plane, planar = (array[planar > 1e-12] for array in (points, in_plane, planar))
+        if not len(points):
+            return
+        directions = in_plane / planar[:, np.newaxis]
+        # Along the plane the point must go length^2 / planar to go length along its move.
+        amounts = lengths[points] ** 2 / np.maximum(planar, _MIN_IN_PLANE * lengths[points])
+        self._amounts = np.concatenate((self._amounts, np.einsum("ij,ij->i", self._moves[points], directions) + amounts))
+        self._points = np.concatenate((self._points, points))
+        self._directions = np.vstack((self._directions, directions))
+        self._update()
+
+    def moved(self) -> list[ContourSlice]:
+        """Return the original contours moved."""
+        moves = self._moves[:, :1] * self._u + self._moves[:, 1:] * self._v
+        sizes = [len(contour.points) for contour in self._slices]
+        return [
+            replace(contour, points=points, area=_contour_area(contour, points))
+            for contour, move in zip(self._slices, np.split(moves, np.cumsum(sizes)[:-1]), strict=True)
+            for points in [contour.points + move]
+        ]
+
+    def _update(self) -> None:
+        """Solve the quadratic program by its dual, nonnegative least squares over the forces that the demands exert."""
+        rows = self._free[self._points].toarray()
+        responses = self._solve(rows.T)
+        compliance = (rows @ responses) * (self._directions @ self._directions.T)
+        compliance[np.diag_indices_from(compliance)] *= 1 + _DEMAND_COMPLIANCE
+        factor = np.linalg.cholesky(compliance)
+        forces, _ = nnls(factor.T, np.linalg.solve(factor, self._amounts), maxiter=30 * len(self._amounts))
+        self._moves = self._free @ (responses @ (forces[:, np.newaxis] * self._directions))
+
+
+def _cut_interpolation(contour: ContourSlice) -> np.ndarray:
+    """Return the matrix giving values at all of a contour's points from those at all but the inside of its cut, linear along the cut."""
+    count = len(contour.points)
+    if contour.straight_from is None:
+        return np.eye(count)
+    end = contour.straight_from
+    matrix = np.eye(count, end + 1)
+    fractions = np.arange(1, count - end) / (count - end)
+    matrix[end + 1 :, end] = 1 - fractions
+    matrix[end + 1 :, 0] = fractions
+    return matrix
+
+
+def _bending(slices: Sequence[ContourSlice]) -> csc_array:
+    """Return the matrix taking a value at every contour point to its second derivatives along the curve and around each contour."""
+    count = len(slices[0].points)
+    centers = np.array([contour.center for contour in slices])
+    along = kron(second_differences(np.linalg.norm(np.diff(centers, axis=0), axis=1)), eye_array(count))
+    around = []
+    index = np.arange(count)
+    for contour in slices:
+        edges = np.roll(contour.points, -1, axis=0) - contour.points
+        after = np.linalg.norm(edges, axis=1)
+        before = np.roll(after, 1)
+        cosines = np.einsum("ij,ij->i", edges, np.roll(edges, 1, axis=0)) / (before * after)
+        weights = 1 / np.sqrt(1 + (np.degrees(np.arccos(np.clip(cosines, -1, 1))) / _RIDGE_TURN) ** 4)
+        block = np.zeros((count, count))
+        block[index, index - 1] = weights * 2 / (before * (before + after))
+        block[index, index] = -weights * 2 / (before * after)
+        block[index, (index + 1) % count] = weights * 2 / (after * (before + after))
+        around.append(csc_array(block))
+    return csc_array(vstack((along, block_diag(around))))
 
 
 def _recessions(surface: Obstacle, obstacles: Sequence[Obstacle], clearance: float) -> tuple[np.ndarray, np.ndarray]:
@@ -327,34 +463,7 @@ def _combined_pushes(points: np.ndarray, obstacles: Sequence[Obstacle], clearanc
     return total
 
 
-def _move_contours(slices: Sequence[ContourSlice], moves: Sequence[np.ndarray]) -> list[ContourSlice]:
-    """Move each contour's points by (N, 3) moves projected into the contour's plane.
-
-    Each move is projected into its slice's plane and lengthened so its
-    component along the move is kept, as far as _MIN_IN_PLANE allows. A
-    clipped contour's cut (ContourSlice.straight_from) moves as a whole, by
-    its longest move, so it stays straight.
-    """
-    moved = []
-    for contour, move in zip(slices, moves, strict=True):
-        lengths = np.linalg.norm(move, axis=1)
-        if not lengths.any():
-            moved.append(contour)
-            continue
-        in_plane = move - np.outer(move @ contour.normal, contour.normal)
-        planar = np.linalg.norm(in_plane, axis=1)
-        denominator = np.maximum(planar, _MIN_IN_PLANE * lengths)
-        scale = np.divide(lengths, denominator, out=np.zeros_like(lengths), where=denominator > 0)
-        in_plane *= scale[:, np.newaxis]
-        cut = _cut_indices(contour)
-        if len(cut):
-            in_plane[cut] = in_plane[cut[np.argmax(lengths[cut])]]
-        points = contour.points + in_plane
-        moved.append(replace(contour, points=points, area=_contour_area(contour, points)))
-    return moved
-
-
-def _push_out(name: str, structure: Adjustable, obstacles: Mapping[str, Obstacle], clearance: float) -> Adjustable:
+def _push_out(name: str, structure: Adjustable, obstacles: Mapping[str, Obstacle], clearance: float, smoothing_length: float) -> Adjustable:
     """Move a meniscus or bone out of the obstacles, logging how far it reached into each before and after."""
     geometry = structure.geometry
     if isinstance(geometry, vtkPolyData):
@@ -372,7 +481,7 @@ def _push_out(name: str, structure: Adjustable, obstacles: Mapping[str, Obstacle
         result = replace(structure, geometry=moved)
     elif structure.slices is not None and structure.loft is not None:
         points = np.vstack([contour.points for contour in structure.slices])
-        slices, brep = push_meniscus_out(structure.slices, structure.loft, list(obstacles.values()), clearance)
+        slices, brep = push_meniscus_out(structure.slices, structure.loft, list(obstacles.values()), clearance, smoothing_length)
         count, largest = _move_summary(points, np.vstack([contour.points for contour in slices]))
         logger.info("Moved {} of the {} contour points of {} by up to {:.3g} and lofted them again", count, len(points), name, largest)
         result = replace(structure, geometry=brep, slices=slices)
@@ -522,13 +631,6 @@ def _log_depths(name: str, depths: Mapping[str, float]) -> None:
 def _move_summary(before: np.ndarray, after: np.ndarray) -> tuple[int, float]:
     moves = np.linalg.norm(after - before, axis=1)
     return int(np.count_nonzero(moves > 0)), float(moves.max())
-
-
-def _cut_indices(contour: ContourSlice) -> np.ndarray:
-    """Return the indices of a clipped contour's cut, its two corners and the points between them, or none."""
-    if contour.straight_from is None:
-        return np.zeros(0, dtype=np.int64)
-    return np.concatenate((np.arange(contour.straight_from, len(contour.points)), [0]))
 
 
 def _contour_area(contour: ContourSlice, points: np.ndarray) -> float:

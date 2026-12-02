@@ -6,7 +6,7 @@ For the meniscus, {py:func}`kneemesh.pipeline.run_brep` turns a LabelMap into a 
 2. {py:func}`~kneemesh.vol.signed_distance_field` computes a signed distance field whose zero level lies on the label's voxel edges, then smooths it with a Gaussian.
 3. {py:func}`~kneemesh.vol.extract_isocontour` extracts a closed triangle mesh at a level of that field.
 4. {py:func}`~kneemesh.vol.smooth_isocontour` smooths the mesh with a windowed sinc filter.
-5. {py:func}`~kneemesh.geo.meniscus.slice_isocontour` cuts the mesh with planes normal to the centerline.
+5. {py:func}`~kneemesh.geo.meniscus.slice_isocontour` cuts the mesh with planes normal to the centerline. With `slice_smoothing`, {py:func}`~kneemesh.geo.meniscus.smooth_contours` then smooths the sections along it (see Slice smoothing).
 6. {py:func}`~kneemesh.geo.meniscus.contours_to_brep` lofts the slices into a capped solid, which tetrahedral meshing and swept hexahedra take, or {py:func}`~kneemesh.geo.meniscus.contours_to_hex_blocks` builds the five-block butterfly solid for structured hexahedra. {py:func}`kneemesh.mesh.meniscus.hexahedral_mesh` takes either: it sweeps quadrilaterals of the loft's middle cross-section along it, or meshes the blocks with transfinite hexahedra.
 
 For the lateral and medial tibial and the patellar cartilage, each a sheet over its bone, it takes these steps:
@@ -44,9 +44,21 @@ Each structure is built from its own label, and smoothing, thickening, and fitti
    $$
 
    with $c$ the clearance. {py:func}`~kneemesh.geo.sheet.lower_articular` lowers each sheet and {py:func}`~kneemesh.geo.sheet.sheet_to_brep` rebuilds it, in rounds until neither reaches into the other.
-2. Every other structure, in `overclosure.priority` order, is moved out of every structure ranked above it. A meniscus's contour points move within their slice planes and are lofted again as they were built ({py:func}`~kneemesh.overclosure.push_meniscus_out`), so its planar caps, clipped cut, and hexahedral blocks are kept. A bone's surface vertices move ({py:func}`~kneemesh.overclosure.push_surface_out`).
+2. Every other structure, in `overclosure.priority` order, is moved out of every structure ranked above it. A meniscus's contour points move within their slice planes and are lofted again as they were built ({py:func}`~kneemesh.overclosure.push_meniscus_out`), so its planar caps, clipped cut, and hexahedral blocks are kept. Moving only the points that overlap would dent the contact surfaces, so all of them take the smoothest field of moves $\mathbf{m}$ that clears every overlap, as a thin plate bends: it minimizes $\sum |\mathbf{m}|^2 + \ell^4 \sum \left(|\partial_s^2 \mathbf{m}|^2 + w\,|\partial_t^2 \mathbf{m}|^2\right)$, with $s$ along the centerline, $t$ around the section, and $\ell$ `overclosure.smoothing_length`. $w$ falls at the section's ridges, so the upper side does not follow the lower. A bone's surface vertices move ({py:func}`~kneemesh.overclosure.push_surface_out`).
 
 Overlaps are measured on each B-rep's outer boundary triangulated at 0.5 mm ({py:func}`~kneemesh.overclosure.brep_boundary`), both ways: a structure's points inside the other, and the other's points inside it, which catch overlap between a loft's contours or a bone's vertices. A point measured between them moves the contour points or vertices around it that face it. On the example knee every overlap ended within 0.006 mm, and the hexahedral meshes' minimum scaled Jacobians changed by at most 0.033.
+
+Hexahedral optimization runs later and may move a mesh's surface nodes off the B-rep by up to `surface_deviation` of their edge length, so meshes can overlap again by that much. On real menisci at 1 mm, 0.1, the cartilage's default, put nodes 0.08-0.12 mm off (root mean square) and up to 0.21 mm inside the cartilage. The menisci's default, 0.03, leaves 0.03-0.04 and at most 0.09 mm, for minimum scaled Jacobians up to 0.09 lower. `roughness_weight` makes what offsets remain smooth: it adds to the optimization's objective $\sum_i \left((o_i - \bar{o}_i) / h_i\right)^2$, with $o_i$ a surface node's offset along its normal, $\bar{o}_i$ its neighbors' mean, and $h_i$ its local element size, so a node that moves off takes its neighbors with it rather than leaving a dent.
+
+## Slice smoothing
+
+The loft passes through every section exactly, so noise from one slice to the next becomes waves in the meniscus's upper and lower surfaces, which can trouble contact in a simulation. On real menisci sliced every 5 mm the sections' points zigzag by 0.06-0.14 mm along the centerline (root mean square), but by only 0.003 mm around each section. So `slice_smoothing`, $\ell$, smooths along the centerline only: each point index's in-plane coordinates $\mathbf{x}$ become the $\mathbf{y}$ minimizing
+
+$$
+\sum |\mathbf{y} - \mathbf{x}|^2 + \ell^4 \sum |\partial_s^2 \mathbf{y}|^2,
+$$
+
+which, with slices $h$ apart, scales a wave of length $\lambda$ by $1 / \left(1 + (2\ell/h \, \sin(\pi h/\lambda))^4\right)$: by about half at $\lambda = 2\pi\ell$, and the shortest, a zigzag from slice to slice, by a third for $\ell$ = 3 mm and $h$ = 5 mm. Ridges lie at the same point indices on every slice, so they stay sharp, and constant and linearly tapering sections are kept, so the thickness is too. With $\ell$ = 3 mm the zigzag fell to 0.03-0.09 mm, the mean thickness changed by at most 0.04 mm, and the volume by at most 1.1%. Points moved by 0.09-0.17 mm (root mean square), and up to 0.84 mm at one spot on an abruptly widening horn. It is 3 mm by default, and 0 turns it off.
 
 ## Distance field smoothing
 

@@ -9,6 +9,7 @@
   "meniscus": {
     "transverse_size": 1.0,
     "circumferential_size": 2.0,
-    "optimize": true
+    "optimize": true,
+    "surface_deviation": 0.03
   }
 }

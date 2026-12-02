@@ -7,6 +7,7 @@
   "output": "_hex.brep",
   "output_directory": "examples",
   "meniscus": {
-    "hex_blocks": true
+    "hex_blocks": true,
+    "slice_smoothing": 3.0
   }
 }

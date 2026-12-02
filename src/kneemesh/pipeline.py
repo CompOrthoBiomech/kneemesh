@@ -97,7 +97,7 @@ def run_brep(config: LabelMapBrep) -> dict[Structure, BRep | vtkPolyData]:
     built: dict[str, Adjustable] = {structure: _BREP_BUILDERS[structure](segmentation, structure, config) for structure in structures}
     overclosure = config.overclosure
     logger.info("Moving overlapping structures apart with clearance {}", overclosure.clearance)
-    resolved = resolve_overclosure(built, overclosure.priority, overclosure.clearance)
+    resolved = resolve_overclosure(built, overclosure.priority, overclosure.clearance, overclosure.smoothing_length)
     geometries: dict[Structure, BRep | vtkPolyData] = {}
     for structure in structures:
         geometries[structure] = resolved[structure].geometry
@@ -282,8 +282,17 @@ def _meniscus_slices(segmentation: Segmentation, structure: Structure, config: M
     if config.inner_clip_height or config.resolved_inner_clip_ratio:
         clip = f"{config.inner_clip_height} mm" if config.inner_clip_height else f"{config.resolved_inner_clip_ratio} of the outer height"
         logger.info("Clipping the thin inner edge at {}", clip)
+    if config.slice_smoothing:
+        logger.info("Smoothing the slices along the centerline over {}", config.slice_smoothing)
     return slice_isocontour(
-        surface, curve, config.spacing, config.points_per_slice, config.inner_clip_height, config.resolved_inner_clip_ratio, config.groove_ratio
+        surface,
+        curve,
+        config.spacing,
+        config.points_per_slice,
+        config.inner_clip_height,
+        config.resolved_inner_clip_ratio,
+        config.groove_ratio,
+        config.slice_smoothing,
     )
 
 
@@ -497,6 +506,7 @@ def _optimize(mesh: Mesh, config: StructureMesh) -> Mesh:
         config.preserve_volume,
         config.aspect_weight,
         config.warp_weight,
+        config.roughness_weight,
     )
     after = mesh_quality(optimized)
     logger.info(

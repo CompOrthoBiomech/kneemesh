@@ -18,5 +18,8 @@
   },
   "tibia": {
     "shaft_cut_fraction": 0.3
+  },
+  "meniscus": {
+    "slice_smoothing": 3.0
   }
 }

@@ -111,7 +111,7 @@ def _overclosure_job(job: dict[str, Any], preview_directory: Path) -> dict[str, 
     paths: dict[str, Path] = {structure: Path(path) for structure, path in job["geometry"].items()}
     structures = {structure: _load_adjustable(structure, path, preview_directory) for structure, path in paths.items()}
     logger.info("Moving overlapping structures apart with clearance {}", config.overclosure.clearance)
-    resolved = resolve_overclosure(structures, config.overclosure.priority, config.overclosure.clearance)
+    resolved = resolve_overclosure(structures, config.overclosure.priority, config.overclosure.clearance, config.overclosure.smoothing_length)
     result: dict[str, dict[str, str]] = {}
     for structure, adjusted in resolved.items():
         if adjusted.geometry is structures[structure].geometry:

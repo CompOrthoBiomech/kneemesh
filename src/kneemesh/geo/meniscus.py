@@ -145,6 +145,7 @@ def slice_isocontour(
     clip_height: float | None = None,
     clip_ratio: float = 0.0,
     groove_ratio: float = DEFAULT_GROOVE_RATIO,
+    smoothing_length: float = 0.0,
 ) -> list[ContourSlice]:
     """Slice a mesh with planes normal to a curve at uniform arc-length spacing.
 
@@ -177,6 +178,10 @@ def slice_isocontour(
     convex hull before corners are tracked (_fill_grooves): fully up to
     groove_ratio of their width deep, fading out at twice that.
 
+    With smoothing_length, the contours are last smoothed along the curve
+    (smooth_contours), which removes the waviness of the surface from slice
+    to slice.
+
     Args:
         mesh: Closed surface from extract_isocontour or smooth_isocontour.
         curve: Curve from centerline.
@@ -190,14 +195,17 @@ def slice_isocontour(
         groove_ratio: Depth, as a fraction of its width, up to which a
             section's concavity is filled in to the section's convex hull,
             and partly filled up to twice that. 0 keeps every concavity.
+        smoothing_length: Length scale in physical units of smoothing along
+            the curve, as for smooth_contours. 0 does not smooth.
 
     Returns:
         The retained ContourSlices.
 
     Raises:
         ValueError: If spacing is not positive, points_per_slice is below 3,
-            a clipping height or ratio or groove_ratio is negative, or a retained plane does
-            not cut the mesh in a closed contour.
+            a clipping height or ratio, groove_ratio, or smoothing_length is
+            negative, or a retained plane does not cut the mesh in a closed
+            contour.
     """
     if spacing <= 0:
         raise ValueError("Slice spacing must be positive")
@@ -207,6 +215,8 @@ def slice_isocontour(
         raise ValueError(f"Clipping heights must not be negative, got {clip_height} and {clip_ratio}")
     if groove_ratio < 0:
         raise ValueError(f"groove_ratio must not be negative, got {groove_ratio}")
+    if smoothing_length < 0:
+        raise ValueError(f"smoothing_length must not be negative, got {smoothing_length}")
 
     curve_u, lengths = _arc_lengths(curve)
     count = math.floor(lengths[-1] / spacing) + 1
@@ -238,8 +248,64 @@ def slice_isocontour(
         retained = [_fill_grooves(contour, groove_ratio) for contour in retained]
     aligned = _align_with_previous(retained)
     if clip_height or clip_ratio:
-        return _clip_inner_edges(aligned, points_per_slice, clip_height, clip_ratio)
-    return _follow_corners(aligned, points_per_slice)
+        contours = _clip_inner_edges(aligned, points_per_slice, clip_height, clip_ratio)
+    else:
+        contours = _follow_corners(aligned, points_per_slice)
+    return smooth_contours(contours, smoothing_length)
+
+
+def smooth_contours(slices: list[ContourSlice], length: float) -> list[ContourSlice]:
+    """Smooth contours along the curve, removing their waviness from slice to slice while keeping the sections' shape.
+
+    Points at the same index on every slice, in coordinates of each slice's
+    plane about its center, are smoothed together along the curve: they
+    minimize the sum of their squared moves plus length^4 times
+    that of their second derivatives, from differences between slices. With
+    slices h apart, a wave of length w along the curve is scaled by
+    1 / (1 + (2 length / h sin(pi h / w))^4): about half where w is 2 pi
+    length, and nearly 1 for much longer waves, such as the taper toward the
+    horns. The shortest, a zigzag from slice to slice, is scaled by
+    1 / (1 + (2 length / h)^4), a third for a length of 3 and h of 5.
+
+    Each new section is the same weighted mean of its neighbors for all of
+    its points. Corners lie at the same indices on every slice, so ridges
+    stay sharp, a clipped cut stays straight, and a section that does not
+    change along the curve stays exactly as it is, as does one changing
+    linearly, so the thickness is kept. The centers and planes do not move.
+
+    Args:
+        slices: Contours from slice_isocontour, with the same number of points.
+        length: Length scale in physical units. 0 returns the slices as they are.
+
+    Returns:
+        The smoothed contours.
+    """
+    if not length or len(slices) < 3:
+        return slices
+    centers = np.array([contour.center for contour in slices])
+    bending = second_differences(np.linalg.norm(np.diff(centers, axis=0), axis=1))
+    plane = np.array([_plane_coordinates(contour) for contour in slices])
+    smoothed = np.linalg.solve(np.eye(len(slices)) + length**4 * bending.T @ bending, plane.reshape(len(slices), -1)).reshape(plane.shape)
+    moves = np.linalg.norm(smoothed - plane, axis=2)
+    logger.debug(
+        "Smoothed the contours along the curve over {:.3g}, moving points by {:.3g} on average, {:.3g} at most", length, moves.mean(), moves.max()
+    )
+    result = []
+    for contour, (u, v) in zip(slices, smoothed.transpose(0, 2, 1), strict=True):
+        points = contour.center + np.outer(u, contour.u_axis) + np.outer(v, contour.v_axis)
+        result.append(replace(contour, points=points, area=_polygon_area(contour, points)))
+    return result
+
+
+def second_differences(lengths: np.ndarray) -> np.ndarray:
+    """Return the (N - 1, N + 1) matrix taking values at points N lengths apart in a row to their second derivatives at the inner points."""
+    before, after = lengths[:-1], lengths[1:]
+    rows = np.arange(len(before))
+    matrix = np.zeros((len(before), len(lengths) + 1))
+    matrix[rows, rows] = 2 / (before * (before + after))
+    matrix[rows, rows + 1] = -2 / (before * after)
+    matrix[rows, rows + 2] = 2 / (after * (before + after))
+    return matrix
 
 
 def contours_to_brep(
