@@ -26,6 +26,7 @@ from dataclasses import dataclass, replace
 import gmsh
 import numpy as np
 from loguru import logger
+from scipy.interpolate import BSpline
 from scipy.optimize import nnls
 from scipy.sparse import block_diag, csc_array, eye_array, kron, vstack
 from scipy.sparse.linalg import splu
@@ -35,10 +36,10 @@ from vtkmodules.vtkCommonCore import vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
 from vtkmodules.vtkFiltersCore import vtkCleanPolyData, vtkImplicitPolyDataDistance, vtkPolyDataNormals
 
-from kneemesh.brep import BRep, gmsh_session
+from kneemesh.brep import BRep, clamped_interpolation, gmsh_session, open_chord_parameters
 from kneemesh.geo.bone import surface_arrays
 from kneemesh.geo.meniscus import second_differences
-from kneemesh.geo.sheet import CartilageSheet, lower_articular, sheet_to_brep, surface_grid
+from kneemesh.geo.sheet import CartilageSheet, lower_articular, plate_bending, sheet_to_brep, surface_grid
 from kneemesh.tet_meshing import gmsh_options, import_solid
 from kneemesh.vol import ContourSlice
 
@@ -63,6 +64,17 @@ _RIDGE_TURN = 20.0
 # Compliance of the demands on a meniscus's smooth moves, relative to the moves' own: opposite demands, where the
 # meniscus is squeezed between two structures, then share the shortfall instead of having no solution.
 _DEMAND_COMPLIANCE = 1e-3
+
+# Restoring a squeezed inner wall: its cut moves back at most _MAX_RECESSION of the curved part's length from either end,
+# found among _RECESSION_SAMPLES steps, where it is within _WALL_TOLERANCE of its height, and the contour's points shift
+# with it out to _RECESSION_FADE of the curved part, over twice _MAX_RECESSION so they keep their order.
+_MAX_RECESSION = 0.12
+_RECESSION_SAMPLES = 241
+_WALL_TOLERANCE = 0.02
+_RECESSION_FADE = 0.3
+
+# Cartilage is lowered over this fraction of the menisci's smoothing length: a wider field lowers more of the thin sheet.
+_LOWERING_LENGTH = 1 / 3
 
 DEFAULT_OVERCLOSURE_SMOOTHING = 3.0
 """Default length scale, in physical units, over which a meniscus's moves out of other structures fade (see push_meniscus_out)."""
@@ -216,7 +228,9 @@ def resolve_overclosure(
     priority order, highest first, is pushed out of every structure ranked
     above it, as moved. A structure missing from priority, or a B-rep with
     neither sheet nor slices, is never moved, but still pushes others ranked
-    below it. Menisci move smoothly, over smoothing_length (push_meniscus_out).
+    below it. Menisci move
+    smoothly, over smoothing_length (push_meniscus_out), and cartilages are
+    lowered over a third of it.
 
     Returns:
         Every structure, moved where it overlapped.
@@ -229,7 +243,7 @@ def resolve_overclosure(
     if cartilages and (movers := [name for name in ranked[: ranked.index(cartilages[-1])] if _movable(structures[name])]):
         raise ValueError(f"Cartilage is never moved for another structure, so it must rank above {', '.join(movers)}; got {ranked}")
     resolved = dict(structures)
-    resolved.update(_share_cartilage_overlaps({name: structures[name] for name in cartilages}, clearance))
+    resolved.update(_share_cartilage_overlaps({name: structures[name] for name in cartilages}, clearance, smoothing_length))
     obstacles: dict[str, Obstacle] = {}
     for rank, name in enumerate(ranked):
         if name in cartilages:
@@ -289,6 +303,11 @@ def push_meniscus_out(
     fades over about smoothing_length around them. The moves are always
     taken from the original contours, so rounds do not add up their edges.
 
+    Pushing one side of the wedge toward the other also squeezes a clipped
+    contour's cut, the inner wall, to a fraction of its height within a few
+    slices. The cut is then moved back along the wedge to where it has its
+    height again, as smoothly along the curve (_restore_walls).
+
     Args:
         slices: The contours the meniscus was lofted through.
         loft: Builds its B-rep from contours.
@@ -299,6 +318,18 @@ def push_meniscus_out(
     Returns:
         The moved contours and their loft.
     """
+    moved, brep = _clear(slices, loft, obstacles, clearance, smoothing_length)
+    if moved is slices or slices[0].straight_from is None:
+        return moved, brep
+    recut = _restore_walls(moved, _wall_heights(slices), smoothing_length)
+    # Recutting only removes material, but the loft between the new contours can differ slightly, so clear it again.
+    return (moved, brep) if recut is moved else _clear(recut, loft, obstacles, clearance, smoothing_length)
+
+
+def _clear(
+    slices: list[ContourSlice], loft: Callable[[list[ContourSlice]], BRep], obstacles: Sequence[Obstacle], clearance: float, smoothing_length: float
+) -> tuple[list[ContourSlice], BRep]:
+    """Move contours out of the obstacles as push_meniscus_out does, without restoring the cut's height."""
     reach = _NEIGHBOR_REACH * _contour_spacing(slices)
     field = _SmoothMoves(slices, smoothing_length)
     moved, brep = slices, loft(slices)
@@ -321,6 +352,73 @@ def push_meniscus_out(
             "Moved {} contour points by up to {:.3g} and lofted them again", *_move_summary(points, np.vstack([contour.points for contour in moved]))
         )
     return moved, brep
+
+
+def _wall_heights(slices: Sequence[ContourSlice]) -> np.ndarray:
+    """Return the length of each clipped contour's cut."""
+    return np.array([float(np.linalg.norm(contour.points[0] - contour.points[contour.straight_from])) for contour in slices])
+
+
+def _restore_walls(slices: list[ContourSlice], heights: np.ndarray, length: float) -> list[ContourSlice]:
+    """Cut clipped contours off again farther back, where their cuts are as long as heights, and the recession fades smoothly along the curve.
+
+    Each new cut joins the points one recession, an arc length, in from the
+    old cut's two corners. The recessions are the smoothest that reach every
+    contour's own, over length along the curve, at most _MAX_RECESSION of the
+    curved part. The curved part's points shift with its ends, less and less
+    up to _RECESSION_FADE of it inward, so corners tracked through the slices
+    beyond keep their places.
+    """
+    end = slices[0].straight_from
+    assert end is not None
+    fractions = np.linspace(0.0, _MAX_RECESSION, _RECESSION_SAMPLES)
+    curves, sizes, needed = [], np.zeros(len(slices)), np.zeros(len(slices))
+    for index, (contour, height) in enumerate(zip(slices, heights, strict=True)):
+        curved = contour.points[: end + 1]
+        parameters = open_chord_parameters(curved)
+        degree = min(3, end)
+        curve = BSpline(*clamped_interpolation(parameters, curved, degree), degree)
+        chords = np.linalg.norm(curve(fractions) - curve(1 - fractions), axis=1)
+        reached = np.flatnonzero(chords >= height - _WALL_TOLERANCE * height)
+        curves.append((curve, parameters))
+        sizes[index] = np.linalg.norm(np.diff(curved, axis=0), axis=1).sum()
+        needed[index] = fractions[reached[0] if len(reached) else np.argmax(chords)] * sizes[index]
+    if not needed.any():
+        return slices
+    centers = np.array([contour.center for contour in slices])
+    bending = second_differences(np.linalg.norm(np.diff(centers, axis=0), axis=1)) if len(slices) > 2 else np.zeros((0, len(slices)))
+    responses = np.linalg.inv(np.eye(len(slices)) + length**4 * bending.T @ bending)
+    where = np.flatnonzero(needed)
+    recessions = responses[:, where] @ _demand_forces(responses[np.ix_(where, where)], needed[where])
+    shares = np.clip(recessions / sizes, 0.0, _MAX_RECESSION)
+    logger.debug(
+        "Moved the inner wall back by up to {:.3g} where it was squeezed to as little as {:.0%} of its height",
+        *_wall_summary(slices, heights, shares * sizes),
+    )
+    restored = []
+    for contour, (curve, parameters), share in zip(slices, curves, shares, strict=True):
+        fade = np.maximum(1 - parameters / _RECESSION_FADE, 0.0) ** 2 - np.maximum(1 - (1 - parameters) / _RECESSION_FADE, 0.0) ** 2
+        points = _cut_interpolation(contour) @ curve(parameters + share * fade)
+        restored.append(replace(contour, points=points, area=_contour_area(contour, points)))
+    return restored
+
+
+def _wall_summary(slices: Sequence[ContourSlice], heights: np.ndarray, recessions: np.ndarray) -> tuple[float, float]:
+    return float(recessions.max()), float((_wall_heights(slices) / heights).min())
+
+
+def _demand_forces(compliance: np.ndarray, amounts: np.ndarray) -> np.ndarray:
+    """Return the nonnegative forces at demands that move each at least its amount with the least energy.
+
+    compliance is how far each demand moves under a unit force at each other.
+    This is the dual of the quadratic program, as nonnegative least squares.
+    Each demand gives way a little (_DEMAND_COMPLIANCE), so opposite ones
+    share the shortfall instead of having no solution.
+    """
+    yielding = compliance.copy()
+    yielding[np.diag_indices_from(yielding)] *= 1 + _DEMAND_COMPLIANCE
+    factor = np.linalg.cholesky(yielding)
+    return nnls(factor.T, np.linalg.solve(factor, amounts), maxiter=30 * len(amounts))[0]
 
 
 class _SmoothMoves:
@@ -381,13 +479,10 @@ class _SmoothMoves:
         ]
 
     def _update(self) -> None:
-        """Solve the quadratic program by its dual, nonnegative least squares over the forces that the demands exert."""
+        """Solve the quadratic program by its dual, the forces that the demands exert (_demand_forces)."""
         rows = self._free[self._points].toarray()
         responses = self._solve(rows.T)
-        compliance = (rows @ responses) * (self._directions @ self._directions.T)
-        compliance[np.diag_indices_from(compliance)] *= 1 + _DEMAND_COMPLIANCE
-        factor = np.linalg.cholesky(compliance)
-        forces, _ = nnls(factor.T, np.linalg.solve(factor, self._amounts), maxiter=30 * len(self._amounts))
+        forces = _demand_forces((rows @ responses) * (self._directions @ self._directions.T), self._amounts)
         self._moves = self._free @ (responses @ (forces[:, np.newaxis] * self._directions))
 
 
@@ -528,13 +623,19 @@ def _contour_spacing(slices: Sequence[ContourSlice]) -> float:
     return float(np.hypot(along, around))
 
 
-def _share_cartilage_overlaps(cartilages: Mapping[str, Adjustable], clearance: float) -> dict[str, Adjustable]:
-    """Lower overlapping cartilages' articular sides, each by its share of the local thicknesses, until none overlaps another."""
+def _share_cartilage_overlaps(cartilages: Mapping[str, Adjustable], clearance: float, smoothing_length: float) -> dict[str, Adjustable]:
+    """Lower overlapping cartilages' articular sides, each by its share of the local thicknesses, until none overlaps another.
+
+    Each side is lowered by the smoothest field that reaches every grid
+    point's share in every round so far (_smooth_lowering), over a third of
+    smoothing_length.
+    """
     if len(cartilages) < 2:
         return dict(cartilages)
     base = {name: structure.sheet for name, structure in cartilages.items() if structure.sheet is not None}
     grids = {name: _articular_grid(sheet) for name, sheet in base.items()}
     lowering = {name: np.zeros((len(grid[0]), len(grid[1]))) for name, grid in grids.items()}
+    required = {name: np.zeros((len(grid[0]), len(grid[1]))) for name, grid in grids.items()}
     current = dict(cartilages)
     sheets = dict(base)
     for iteration in range(_CARTILAGE_ITERATIONS):
@@ -576,7 +677,9 @@ def _share_cartilage_overlaps(cartilages: Mapping[str, Adjustable], clearance: f
                     for neighbor in neighbors:
                         added[neighbor] = max(added[neighbor], demand)
             if added.any():
-                lowering[name].reshape(-1)[np.flatnonzero(covered)] += added
+                where = np.flatnonzero(covered)[added > 0]
+                required[name].reshape(-1)[where] = lowering[name].reshape(-1)[where] + added[added > 0]
+                lowering[name] = _smooth_lowering(required[name], covered, float(s[1] - s[0]), _LOWERING_LENGTH * smoothing_length)
                 changed.add(name)
         logger.debug("Round {} of sharing overlaps lowers {}", iteration + 1, ", ".join(sorted(changed)) or "nothing")
         if not changed:
@@ -601,6 +704,22 @@ def _share_cartilage_overlaps(cartilages: Mapping[str, Adjustable], clearance: f
             if residual := _overlaps(obstacles[name], later):
                 _log_residual(name, residual)
     return current
+
+
+def _smooth_lowering(required: np.ndarray, covered: np.ndarray, spacing: float, length: float) -> np.ndarray:
+    """Return the smoothest lowering over a domain grid, bending as a thin plate over length, that is at least what is required where any is.
+
+    Only the covered grid points, flattened, are lowered.
+    """
+    region = covered.reshape(required.shape)
+    demands = np.flatnonzero(required[region] > 0)
+    bending = length**2 * plate_bending(region, spacing)
+    forces = np.zeros((int(region.sum()), len(demands)))
+    forces[demands, np.arange(len(demands))] = 1.0
+    responses = splu(csc_array(eye_array(len(forces)) + bending.T @ bending)).solve(forces)
+    lowering = np.zeros_like(required)
+    lowering[region] = responses @ _demand_forces(responses[demands], required[region][demands])
+    return lowering
 
 
 def _articular_grid(sheet: CartilageSheet) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

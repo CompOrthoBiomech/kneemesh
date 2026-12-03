@@ -334,7 +334,14 @@ def _log_sheet(sheet: CartilageSheet) -> None:
 def _cartilage_brep(segmentation: Segmentation, structure: Structure, brep_config: LabelMapBrep) -> Adjustable:
     config = brep_config.section(structure, CartilageBrep)
     sides = _cartilage_sides(segmentation, structure, config)
-    sheet = fit_sheet(sides, config.resolved_perimeter_radius, config.perimeter_inset, config.resolved_min_thickness, config.resolved_hole_thickness)
+    sheet = fit_sheet(
+        sides,
+        config.resolved_perimeter_radius,
+        config.perimeter_inset,
+        config.resolved_min_thickness,
+        config.resolved_hole_thickness,
+        articular_smoothing=config.articular_smoothing,
+    )
     _log_sheet(sheet)
     logger.info("Building the solid")
     return Adjustable(sheet_to_brep(sheet), sheet=sheet)
@@ -345,7 +352,12 @@ def _femoral_cartilage_brep(segmentation: Segmentation, structure: Structure, br
     sides = _cartilage_sides(segmentation, structure, config)
     logger.info("Fitting a sheet over the cylinder the femur's side wraps")
     sheet = fit_femoral_sheet(
-        sides, config.resolved_perimeter_radius, config.perimeter_inset, config.resolved_min_thickness, config.resolved_hole_thickness
+        sides,
+        config.resolved_perimeter_radius,
+        config.perimeter_inset,
+        config.resolved_min_thickness,
+        config.resolved_hole_thickness,
+        articular_smoothing=config.articular_smoothing,
     )
     _log_sheet(sheet)
     logger.info("Building the solid")

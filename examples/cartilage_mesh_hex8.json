@@ -11,11 +11,13 @@
   "cartilage": {
     "element_size": 2.0,
     "elements_through": 3,
-    "optimize": true
+    "optimize": true,
+    "surface_deviation": 0.03
   },
   "femoral_cartilage": {
     "element_size": 2.0,
     "elements_through": 3,
-    "optimize": true
+    "optimize": true,
+    "surface_deviation": 0.03
   }
 }

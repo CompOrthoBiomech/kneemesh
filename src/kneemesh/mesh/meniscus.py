@@ -59,13 +59,15 @@ def hexahedral_mesh(
 
     A solid of six-sided blocks with planar caps, such as the five blocks
     from geo.meniscus.contours_to_hex_blocks, is meshed with transfinite
-    surfaces and volumes: each boundary arc and inner block side on the caps
-    gets a quarter of the middle section's perimeter over transverse_size,
-    each spoke from the boundary to the inner block its own mean length over
+    surfaces and volumes: each boundary arc on the caps gets the longer of its
+    and the opposite arc's length at the middle section over transverse_size,
+    so transverse_size holds on the longer and edges are shorter on the
+    other, as across a thin inner edge, each spoke from the boundary to the inner block its own mean length over
     transverse_size (or radial_divisions), and the edges running between the
     caps the length over circumferential_size, so each block is a grid of
-    quadrilaterals swept along the solid. The inner block's divisions are
-    tied to the arcs', since each outer block's arc faces an inner side.
+    quadrilaterals swept along the solid. Opposite arcs and the inner block's
+    sides between them have equal divisions, since each outer block's arc
+    faces an inner side.
 
     Args:
         brep: A meniscus's lofted solid with planar caps, or its butterfly blocks.
@@ -116,26 +118,22 @@ def _block_mesh(
             "Hexahedral meshing needs a lofted solid with planar caps, as contours_to_brep makes, "
             + "or a solid of six-sided blocks with planar caps, as contours_to_hex_blocks makes"
         )
-    perimeter, length, spoke, spoke_curves = _block_dimensions(caps)
-    per_edge = max(1, round(perimeter / 4 / transverse_size))
+    families, length = _cap_curve_families(caps)
     along = max(1, round(length / circumferential_size))
-    radial = max(1, round(spoke / transverse_size)) if radial is None else radial
+    divisions = [radial if radial is not None and family.spokes else max(1, round(family.length / transverse_size)) for family in families]
+    counts = {curve: count for family, count in zip(families, divisions, strict=True) for curve in family.curves}
     logger.debug(
-        "Meshing butterfly blocks {} elements per arc, {} per spoke, and {} along, for a middle perimeter of {:.3g}, spokes of {:.3g}, "
-        + "and length {:.3g}",
-        per_edge,
-        radial,
+        "Meshing butterfly blocks {} elements along, for a length of {:.3g}, and across, {}",
         along,
-        perimeter,
-        spoke,
         length,
+        ", ".join(
+            f"{count} per {'spoke' if family.spokes else 'arc'} of {family.length:.3g}" for family, count in zip(families, divisions, strict=True)
+        ),
     )
     options: dict[str, float | bool] = {"Mesh.ElementOrder": order, "Mesh.SecondOrderIncomplete": incomplete}
     with gmsh_options(options):
-        cap_edges = {abs(tag) for _, tag in gmsh.model.getBoundary([(2, cap) for cap in caps], combined=False, oriented=False)}
         for _, curve in gmsh.model.getEntities(1):
-            count = (radial if curve in spoke_curves else per_edge) if curve in cap_edges else along
-            gmsh.model.mesh.setTransfiniteCurve(curve, count + 1)
+            gmsh.model.mesh.setTransfiniteCurve(curve, counts.get(curve, along) + 1)
         for _, face in gmsh.model.getEntities(2):
             gmsh.model.mesh.setTransfiniteSurface(face)
             gmsh.model.mesh.setRecombine(2, face)
@@ -148,29 +146,45 @@ def _block_mesh(
         return gmsh_mesh(3, groups)
 
 
-def _block_dimensions(caps: list[int]) -> tuple[float, float, float, set[int]]:
-    """Return the butterfly blocks' perimeter midway between the caps, their mean length along the outer faces, the spokes' mean length midway, and the spokes' curves on the caps.
+@dataclass(frozen=True)
+class _CurveFamily:
+    """Curves on the blocks' caps that must have equal divisions, as opposite sides of the caps' and the side faces' grids."""
 
-    Each outer face spans one arc of the boundary from cap to cap; its
-    iso-parameter lines along the meniscus are the longer ones. A spoke face
-    is a face between blocks that shares an edge with an outer face, and its
-    shorter iso-parameter line midway is the spoke there.
+    curves: set[int]
+    spokes: bool  # whether they are the spokes, between the boundary and the inner block
+    length: float  # length midway between the caps: of the longest boundary arc, or the spokes' mean
+
+
+def _cap_curve_families(caps: list[int]) -> tuple[list[_CurveFamily], float]:
+    """Return the families of curves on the butterfly blocks' caps, and the blocks' mean length along the outer faces.
+
+    Curves opposite each other in a cap, or at the two ends of a side face,
+    belong together: a butterfly has two families of two opposite boundary
+    arcs and the inner block's sides facing them, and one of its spokes. Each
+    side face spans one curve from cap to cap, whose length midway is its
+    shorter iso-parameter line's there.
     """
+
+    def curves_of(face: int) -> set[int]:
+        return {abs(tag) for _, tag in gmsh.model.getBoundary([(2, face)], oriented=False)}
+
+    ends = {curve: {tag for _, tag in gmsh.model.getBoundary([(1, curve)], oriented=False)} for cap in caps for curve in curves_of(cap)}
     sides = [face for _, face in gmsh.model.getEntities(2) if face not in caps]
+    linked: list[set[int]] = [curves_of(face) & ends.keys() for face in sides]
+    for cap in caps:
+        linked += [{curve, other} for curve in curves_of(cap) for other in curves_of(cap) if other != curve and not ends[curve] & ends[other]]
+    groups: list[set[int]] = []
+    for link in linked:
+        touching = [group for group in groups if group & link]
+        groups = [group for group in groups if not group & link] + [link.union(*touching)]
+    measured = {face: _midway_lengths(face) for face in sides}
     outer = [face for face in sides if len(gmsh.model.getAdjacencies(2, face)[0]) == 1]
-    outer_curves = {abs(tag) for face in outer for _, tag in gmsh.model.getBoundary([(2, face)], oriented=False)}
-    spokes = [
-        face for face in sides if face not in outer and outer_curves & {abs(tag) for _, tag in gmsh.model.getBoundary([(2, face)], oriented=False)}
-    ]
-    cap_curves = {abs(tag) for _, tag in gmsh.model.getBoundary([(2, cap) for cap in caps], combined=False, oriented=False)}
-    spoke_curves = {abs(tag) for face in spokes for _, tag in gmsh.model.getBoundary([(2, face)], oriented=False)} & cap_curves
-    arcs, lengths = [], []
-    for face in outer:
-        across, along = _midway_lengths(face)
-        arcs.append(across)
-        lengths.append(along)
-    spoke_lengths = [_midway_lengths(face)[0] for face in spokes]
-    return float(np.sum(arcs)), float(np.mean(lengths)), float(np.mean(spoke_lengths)), spoke_curves
+    families = []
+    for group in groups:
+        arcs = [measured[face][0] for face in outer if curves_of(face) & group]
+        spokes = [measured[face][0] for face in sides if face not in outer and curves_of(face) & group]
+        families.append(_CurveFamily(group, not arcs, max(arcs) if arcs else float(np.mean(spokes))))
+    return families, float(np.mean([measured[face][1] for face in outer]))
 
 
 def _midway_lengths(face: int) -> tuple[float, float]:

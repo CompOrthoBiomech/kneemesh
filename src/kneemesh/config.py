@@ -30,7 +30,6 @@ from kneemesh.mesh_optimization import (
     DEFAULT_FEATURE_ANGLE,
     DEFAULT_LAPLACIAN_ITERATIONS,
     DEFAULT_OPTIMIZATION_ITERATIONS,
-    DEFAULT_SURFACE_DEVIATION,
     DEFAULT_SURFACE_TRAVEL,
 )
 from kneemesh.overclosure import DEFAULT_OVERCLOSURE_SMOOTHING
@@ -315,8 +314,8 @@ class MeniscusBrep(SurfaceBrep):
         default=DEFAULT_INNER_BLOCK_SCALE,
         gt=0,
         lt=1,
-        description="Butterfly hex_blocks only: fraction of the way from each section's centroid to the boundary at which the inner "
-        + "block's corners lie. Smaller values shrink the inner block toward the centerline and lengthen the spokes from the "
+        description="Butterfly hex_blocks only: fraction of the way from each section's centroid to its outer corners at which the "
+        + "inner block's corners lie; those toward the thin inner edge lie half of the rest of the way farther out. Smaller values shrink the inner block toward the centerline and lengthen the spokes from the "
         + "boundary to it; the inner block keeps the boundary arcs' divisions, so its elements shrink with it",
     )
 
@@ -335,6 +334,10 @@ class MeniscusBrep(SurfaceBrep):
         if self.inner_clip_ratio is not None:
             return self.inner_clip_ratio
         return DEFAULT_INNER_CLIP_RATIO if self.hex_blocks and self.hex_design == "swept_quads" and self.inner_clip_height is None else 0.0
+
+
+DEFAULT_ARTICULAR_SMOOTHING = 1.0
+"""Default length scale, in physical units, over which cartilage's articular sides are smoothed."""
 
 
 class CartilageBrep(SurfaceBrep):
@@ -376,6 +379,13 @@ class CartilageBrep(SurfaceBrep):
         lt=1,
         description="Thickness as a fraction of the mean below which the sheet gets a hole, as do regions with no cartilage. "
         + "Ignored for hex_blocks, which are only thickened; 0 makes no holes",
+    )
+    articular_smoothing: float = Field(
+        default=DEFAULT_ARTICULAR_SMOOTHING,
+        ge=0,
+        description="Length scale in physical units over which to smooth the articular side, flattening fine bumps, which roughen "
+        + "contact, while keeping the mean thickness. Bumps about 6 times as wide are halved and wider ones kept. From 1.5 it "
+        + "visibly flattened the real cartilage's own shape. 0 does not smooth",
     )
     hex_blocks: bool = Field(
         default=False,
@@ -448,6 +458,13 @@ class BoneBrep(SurfaceBrep):
         return self
 
 
+DEFAULT_CONTACT_SURFACE_DEVIATION = 0.03
+"""Default distance, as a fraction of the local element size, hexahedra's surface nodes may move off menisci and cartilage when optimizing."""
+
+DEFAULT_ROUGHNESS_WEIGHT = 100.0
+"""Default weight of the roughness of the surface nodes' offsets when optimizing meniscus and cartilage hexahedra."""
+
+
 class StructureMesh(BaseConfig):
     """Settings shared by every structure for tetrahedral meshing and for optimizing hexahedral meshes."""
 
@@ -474,9 +491,11 @@ class StructureMesh(BaseConfig):
         description="Gradient steps minimizing the sum of 1 / scaled Jacobian when optimizing, and at most as many untangling inverted elements first",
     )
     surface_deviation: float = Field(
-        default=DEFAULT_SURFACE_DEVIATION,
+        default=DEFAULT_CONTACT_SURFACE_DEVIATION,
         ge=0,
-        description="How far boundary nodes may move off the surface when optimizing, as a fraction of the local element size",
+        description="How far boundary nodes may move off the surface when optimizing, as a fraction of the local element size. "
+        + "Menisci and cartilage are in contact, so it is small: at 0.1 real meshes' nodes moved up to 0.2 mm into their neighbors, "
+        + "at 0.03 at most 0.09 mm, for minimum scaled Jacobians about 0.05 lower",
     )
     surface_travel: float = Field(
         default=DEFAULT_SURFACE_TRAVEL,
@@ -503,7 +522,7 @@ class StructureMesh(BaseConfig):
         + "0 leaves warped surface faces, which scaled Jacobians and aspect ratios do not measure, as they are",
     )
     roughness_weight: float = Field(
-        default=0.0,
+        default=DEFAULT_ROUGHNESS_WEIGHT,
         ge=0,
         description="Weight, per surface node, of the difference between its offset off the surface and its neighbors' against "
         + "1 / scaled Jacobian when optimizing, which spreads offsets smoothly rather than leaving dents; surface_deviation limits "
@@ -516,12 +535,6 @@ DEFAULT_MENISCUS_ASPECT_WEIGHT = 0.02
 
 DEFAULT_MENISCUS_WARP_WEIGHT = 50.0
 """Default weight of the surface quadrilaterals' warp when optimizing meniscus hexahedra."""
-
-DEFAULT_MENISCUS_SURFACE_DEVIATION = 0.03
-"""Default distance, as a fraction of the local element size, meniscus surface nodes may move off the surface when optimizing."""
-
-DEFAULT_MENISCUS_ROUGHNESS_WEIGHT = 100.0
-"""Default weight of the roughness of the surface nodes' offsets when optimizing meniscus hexahedra."""
 
 
 class MeniscusMesh(StructureMesh):
@@ -536,8 +549,9 @@ class MeniscusMesh(StructureMesh):
         default=1.0,
         gt=0,
         description="Target edge length of the hexahedra across the meniscus, in physical units: the swept cross-section's "
-        + "quadrilaterals at its largest section, smaller toward the horns, or a quarter of a butterfly's middle perimeter per "
-        + "boundary arc and the spokes' mean length per spoke",
+        + "quadrilaterals at its largest section, smaller toward the horns, or for a butterfly, the edges of the longer of "
+        + "each two opposite boundary arcs at the middle section, and the spokes. The shorter arc has as many edges, so they are much "
+        + "smaller across the thin inner edge",
     )
     circumferential_size: float = Field(
         default=2.0, gt=0, description="Target edge length of the hexahedra along the meniscus, in physical units, through its sections' centroids"
@@ -546,7 +560,7 @@ class MeniscusMesh(StructureMesh):
         default=None,
         ge=1,
         description="Butterfly blocks only: hexahedra along each spoke, from the boundary to the inner block, or None to size them "
-        + "by the spokes' length over transverse_size. The inner block's divisions always equal the boundary arcs'",
+        + "by the spokes' length over transverse_size. The inner block's divisions always equal those of the boundary arcs facing it",
     )
     optimize: bool = Field(
         default=True,
@@ -566,20 +580,6 @@ class MeniscusMesh(StructureMesh):
         + "Tuned for the default butterfly blocks: at 50 the real menisci's 99th percentile of surface warp fell from 20-33 "
         + "degrees to 17-23 at the same or higher minimum scaled Jacobians, the mean falling at most 0.025; from 100 the mean "
         + "falls faster. Swept hexahedra were tuned at 30. 0 leaves the surface crumpled where the sections change shape",
-    )
-    surface_deviation: float = Field(
-        default=DEFAULT_MENISCUS_SURFACE_DEVIATION,
-        ge=0,
-        description="How far boundary nodes may move off the surface when optimizing, as a fraction of the local element size. The "
-        + "menisci's surfaces are in contact, so it is small: at 0.1 real menisci's nodes at 1 mm moved up to 0.21 mm into the "
-        + "cartilage, at 0.03 at most 0.09 mm, for minimum scaled Jacobians about 0.05 lower",
-    )
-    roughness_weight: float = Field(
-        default=DEFAULT_MENISCUS_ROUGHNESS_WEIGHT,
-        ge=0,
-        description="Weight, per surface node, of the difference between its offset off the surface and its neighbors' against "
-        + "1 / scaled Jacobian when optimizing, which spreads offsets smoothly rather than leaving dents. At 100 it cut the roughness "
-        + "of the real menisci's offsets by 30% at the same minimum scaled Jacobians; from 200 the mean falls. 0 lets each node move off on its own",
     )
 
 
@@ -659,7 +659,7 @@ class OverclosureBrep(BaseConfig):
         default=DEFAULT_OVERCLOSURE_SMOOTHING,
         ge=0,
         description="Length scale in physical units over which a meniscus's moves fade around where it overlapped, so its surface is not "
-        + "dented there. 0 moves only the points that overlap",
+        + "dented there. Overlapping cartilages are lowered over a third of it. 0 moves only the points that overlap",
     )
     priority: StructureList = Field(
         default_factory=lambda: list(DEFAULT_OVERCLOSURE_PRIORITY),

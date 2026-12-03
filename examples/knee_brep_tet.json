@@ -21,5 +21,11 @@
   },
   "meniscus": {
     "slice_smoothing": 3.0
+  },
+  "cartilage": {
+    "articular_smoothing": 1.0
+  },
+  "femoral_cartilage": {
+    "articular_smoothing": 1.0
   }
 }

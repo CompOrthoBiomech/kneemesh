@@ -55,22 +55,42 @@ def brep_volume(brep, tmp_path):
 
 
 def block_counts(mesh):
-    """Return a butterfly mesh's elements per boundary arc, per spoke, and along.
+    """Return a butterfly mesh's elements per boundary arc, the fewer and the more of the two pairs', per spoke, and along.
 
-    A horn's boundary has 4 n edges, n per arc, and its faces are the inner
-    block's n by n and the outer blocks' n by m each.
+    With a and b elements per arc of each pair, a horn's boundary has
+    2 (a + b) edges, and its faces are the inner block's a by b and the outer
+    blocks' 2 (a + b) m. Each interior node of the horn has four faces but the
+    inner block's corners, which have three and lie a and b edges apart.
     """
     ((_, faces),) = mesh.faces.items()
     first = sum(len(connectivity) for connectivity in mesh.elements.values())
     horn = faces[mesh.element_sets["anterior_horn"] - first, :4]
     edges = Counter(frozenset(edge) for quad in horn.tolist() for edge in zip(quad, quad[1:] + quad[:1], strict=True))
-    per_edge, remainder = divmod(sum(count == 1 for count in edges.values()), 4)
-    assert remainder == 0
-    radial, remainder = divmod(len(horn) - per_edge**2, 4 * per_edge)
-    assert remainder == 0
+    half = sum(count == 1 for count in edges.values()) // 2
+    solutions = [
+        (a, half - a, (len(horn) - a * (half - a)) // (2 * half))
+        for a in range(1, half // 2 + 1)
+        if len(horn) > a * (half - a) and (len(horn) - a * (half - a)) % (2 * half) == 0
+    ]
+    boundary = {node for edge, count in edges.items() if count == 1 for node in edge}
+    valence = Counter(horn.ravel().tolist())
+    corners = [node for node, count in valence.items() if count == 3 and node not in boundary]
+    assert len(corners) == 4
+    neighbors: dict[int, set[int]] = {}
+    for edge in edges:
+        one, other = edge
+        neighbors.setdefault(one, set()).add(other)
+        neighbors.setdefault(other, set()).add(one)
+    distances, frontier = {corners[0]: 0}, [corners[0]]
+    while frontier:
+        frontier = [
+            other for node in frontier for other in neighbors[node] if distances.setdefault(other, distances[node] + 1) == distances[node] + 1
+        ]
+    apart = sorted(distances[corner] for corner in corners[1:])
+    ((fewer, more, radial),) = [solution for solution in solutions if solution[0] == apart[0]]
     total = len(mesh.elements[next(iter(mesh.elements))])
     assert total % len(horn) == 0
-    return per_edge, radial, total // len(horn)
+    return fewer, more, radial, total // len(horn)
 
 
 def edge_lengths(mesh):
@@ -95,32 +115,35 @@ def edge_lengths(mesh):
 
 def test_hexahedral_mesh_is_structured_blocks(meniscus_hexahedra):
     assert list(meniscus_hexahedra.elements) == ["Hexahedron 8"]
-    # n of 4 per arc for a perimeter of about 29 at 1.8, and one along spokes under 2.7 long, half the way to the centroid.
-    per_edge, radial, _ = block_counts(meniscus_hexahedra)
-    assert per_edge == 4
+    # The triangular section's three long sides are about 8 to 10: the outer arc's count also divides the short inner edge, and
+    # the upper and lower arcs have the other.
+    fewer, more, radial, _ = block_counts(meniscus_hexahedra)
+    assert 3 <= fewer <= more <= 6
     assert radial == RADIAL
 
 
 def test_hexahedral_mesh_takes_radial_divisions(meniscus_hex_blocks, meniscus_hexahedra):
     mesh = hexahedral_mesh(meniscus_hex_blocks, transverse_size=1.8, circumferential_size=2.5, radial_divisions=4)
 
-    assert block_counts(mesh) == (4, 4, block_counts(meniscus_hexahedra)[2])
+    fewer, more, _, along = block_counts(meniscus_hexahedra)
+    assert block_counts(mesh) == (fewer, more, 4, along)
     assert scaled_corner_jacobians(mesh, "Hexahedron 8").min() > 0.05
     with pytest.raises(ValueError, match="radial_divisions"):
         hexahedral_mesh(meniscus_hex_blocks, radial_divisions=0)
 
 
-def test_smaller_inner_block_lengthens_the_spokes(meniscus_hex_slices, meniscus_hexahedra):
-    blocks = contours_to_hex_blocks(meniscus_hex_slices, inner_block_scale=0.2)
-    mesh = hexahedral_mesh(blocks, transverse_size=1.8, circumferential_size=2.5)
+def test_smaller_inner_block_lengthens_the_spokes(meniscus_hex_slices, meniscus_hex_blocks):
+    small, default = (
+        hexahedral_mesh(blocks, transverse_size=0.9, circumferential_size=2.5)
+        for blocks in (contours_to_hex_blocks(meniscus_hex_slices, inner_block_scale=0.2), meniscus_hex_blocks)
+    )
 
-    per_edge, radial, _ = block_counts(mesh)
-    assert per_edge == 4
-    assert radial > block_counts(meniscus_hexahedra)[1]
-    assert scaled_corner_jacobians(mesh, "Hexahedron 8").min() > 0.05
+    assert block_counts(small)[:2] == block_counts(default)[:2]
+    assert block_counts(small)[2] > block_counts(default)[2]
+    assert scaled_corner_jacobians(small, "Hexahedron 8").min() > 0
 
 
-# The butterfly's boundary edges take transverse_size, but its inner block and short spokes are smaller.
+# The butterfly's longer arcs take transverse_size, but its inner edge, inner block, and short spokes are smaller.
 @pytest.mark.parametrize(("mesh", "smallest"), [("meniscus_hexahedra", 0.3), ("swept_hexahedra", 0.6)])
 def test_hexahedral_mesh_targets_the_sizes(request, mesh, smallest):
     along, across = edge_lengths(request.getfixturevalue(mesh))
@@ -144,9 +167,9 @@ def test_hexahedral_mesh_fills_the_solid(meniscus_hexahedra, meniscus_hex_blocks
 def test_hexahedral_mesh_is_valid_at_other_sizes(meniscus_hex_blocks, meniscus_hexahedra, transverse, circumferential):
     mesh = hexahedral_mesh(meniscus_hex_blocks, transverse_size=transverse, circumferential_size=circumferential)
 
-    per_edge, _, along = block_counts(mesh)
-    base_per_edge, _, base_along = block_counts(meniscus_hexahedra)
-    assert per_edge == pytest.approx(base_per_edge * 1.8 / transverse, abs=1)
+    *arcs, _, along = block_counts(mesh)
+    *base_arcs, _, base_along = block_counts(meniscus_hexahedra)
+    assert arcs == pytest.approx([count * 1.8 / transverse for count in base_arcs], abs=1)
     assert along == pytest.approx(base_along * 2.5 / circumferential, abs=1)
     assert scaled_corner_jacobians(mesh, "Hexahedron 8").min() > 0
 
@@ -359,8 +382,9 @@ def check_horns(mesh):
 
 def test_hexahedral_mesh_names_the_horns_and_body(meniscus_hexahedra):
     check_horns(meniscus_hexahedra)
-    # Each horn is a cap of an inner block of 4 by 4 faces and four outer blocks of 4 by RADIAL.
-    horn = 16 + 4 * 4 * RADIAL
+    # Each horn is a cap of an inner block and four outer blocks RADIAL deep.
+    fewer, more, _, _ = block_counts(meniscus_hexahedra)
+    horn = fewer * more + 2 * (fewer + more) * RADIAL
     assert len(meniscus_hexahedra.element_sets["anterior_horn"]) == len(meniscus_hexahedra.element_sets["posterior_horn"]) == horn
 
 

@@ -9,11 +9,12 @@ import SimpleITK as sitk
 from scipy.interpolate import BSpline
 from scipy.spatial import ConvexHull, KDTree
 
-from kneemesh.brep import gmsh_session, turning_angles
+from kneemesh.brep import gmsh_session, periodic_spline
 from kneemesh.disk import write_brep
 from kneemesh.geo.meniscus import (
     _DENSE_POINTS,
     _PLANE_MARGIN,
+    _butterfly_splits,
     _plane_overlaps,
     _separate_planes,
     _slice_at,
@@ -37,6 +38,14 @@ from kneemesh.vol import (
 # exactly on the triangle's base and counts as a whole voxel layer.
 SECTION_CENTER_RADIUS = 16.43
 SECTION_CENTER_Z = -1.67
+
+
+def turning_angles(points: np.ndarray) -> np.ndarray:
+    """Return the angle in radians that a closed loop of (N, D) points turns at each point."""
+    incoming = points - np.roll(points, 1, axis=0)
+    outgoing = np.roll(points, -1, axis=0) - points
+    cosines = np.sum(incoming * outgoing, axis=1) / (np.linalg.norm(incoming, axis=1) * np.linalg.norm(outgoing, axis=1))
+    return np.arccos(np.clip(cosines, -1.0, 1.0))
 
 
 def sample(spline, count=1001):
@@ -612,15 +621,40 @@ def test_hex_blocks_surround_one_inner_block(meniscus_hex_blocks, tmp_path):
     assert sorted(sum(1 for face in own if any(face in other for other in sides if other is not own)) for own in sides) == [3, 3, 3, 3, 4]
 
 
-def test_hex_blocks_split_contours_away_from_sharp_corners(meniscus_slices):
-    from kneemesh.brep import butterfly_split_indices, turning_angles
+def split_points(slices):
+    """The points at which each section's contour is split into the butterfly's arcs, (slices, 4, 3)."""
+    curves = [periodic_spline(contour.points, 3) for contour in slices]
+    return np.array([curve(parameters % 1.0) for curve, parameters in zip(curves, _butterfly_splits(slices, curves), strict=True)])
 
-    turns = np.mean([turning_angles(contour.points) for contour in meniscus_slices], axis=0)
-    splits = butterfly_split_indices([contour.points for contour in meniscus_slices])
 
-    nearest = np.rint(splits).astype(int) % len(turns)
-    assert np.all(turns[nearest] < 0.25 * turns.max())
-    assert np.diff(splits) == pytest.approx(np.full(3, len(turns) / 4), abs=1.0)
+def test_hex_blocks_split_contours_at_the_shoulders_of_the_inner_edge(meniscus_slices):
+    splits = split_points(meniscus_slices)
+
+    for contour, points in zip(meniscus_slices[2:-2], splits[2:-2], strict=True):
+        tip = (contour.points[0] + contour.points[-1]) / 2
+        perimeter = np.linalg.norm(contour.points - np.roll(contour.points, 1, axis=0), axis=1).sum()
+        after, first, second, before = points
+        # The inner arc is far shorter than a quarter of the perimeter, and has the sharp inner edge in its middle.
+        assert np.linalg.norm(after - before) < 0.14 * perimeter
+        assert np.linalg.norm(after - tip) == pytest.approx(np.linalg.norm(before - tip), rel=0.5)
+        assert min(np.linalg.norm(first - tip), np.linalg.norm(second - tip)) > 0.2 * perimeter
+
+
+def test_hex_blocks_split_round_contours_evenly():
+    angles = np.linspace(0, 2 * np.pi, 32, endpoint=False)
+    circle = np.column_stack((3 * np.cos(angles), 3 * np.sin(angles), np.zeros(32)))
+    axes = np.eye(3)
+    slices = [ContourSlice(circle + [0, 0, z], np.array([0.0, 0.0, z]), axes[0], axes[1], axes[2], 9 * np.pi) for z in range(5)]
+
+    for points in split_points(slices):
+        sides = np.linalg.norm(points - np.roll(points, 1, axis=0), axis=1)
+        np.testing.assert_allclose(sides, 3 * np.sqrt(2), rtol=0.08)
+
+
+def test_hex_blocks_split_clipped_contours_at_the_cuts_corners(meniscus_clipped_slices):
+    for contour, points in zip(meniscus_clipped_slices, split_points(meniscus_clipped_slices), strict=True):
+        np.testing.assert_allclose(points[0], contour.points[0], atol=1e-6)
+        np.testing.assert_allclose(points[3], contour.points[contour.straight_from], atol=1e-6)
 
 
 def test_hex_blocks_fill_the_planar_capped_solid(meniscus_hex_blocks, meniscus_hex_slices, tmp_path):

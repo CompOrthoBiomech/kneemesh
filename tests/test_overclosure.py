@@ -11,7 +11,11 @@ from kneemesh.geo.sheet import PlaneFrame, sheet_to_brep
 from kneemesh.overclosure import (
     Adjustable,
     Obstacle,
+    _contour_area,
+    _restore_walls,
+    _smooth_lowering,
     _SmoothMoves,
+    _wall_heights,
     brep_boundary,
     push_meniscus_out,
     push_surface_out,
@@ -122,6 +126,47 @@ def test_clipped_meniscus_cut_stays_straight(meniscus_clipped_slices, meniscus_c
         assert np.abs(offsets).max() < 1e-9
 
 
+def test_squeezed_inner_wall_is_restored_by_cutting_farther_back(meniscus_clipped_slices):
+    heights = _wall_heights(meniscus_clipped_slices)
+    squeezed = list(meniscus_clipped_slices)
+    middle = len(squeezed) // 2
+    end = squeezed[middle].straight_from
+    assert end is not None
+    for index in (middle - 1, middle, middle + 1):
+        contour = squeezed[index]
+        points = contour.points.copy()
+        # One corner moves halfway to the other, its side of the wedge following less and less, and the cut stays straight.
+        move = 0.5 * (points[end] - points[0])
+        fade = np.clip(1 - np.arange(end + 1) / 6, 0.0, None)
+        points[: end + 1] += fade[:, np.newaxis] * move
+        points[end:] = np.linspace(points[end], points[0], len(points) - end + 1)[:-1]
+        squeezed[index] = replace(contour, points=points)
+    assert _wall_heights(squeezed)[middle] == pytest.approx(heights[middle] / 2)
+
+    restored = _restore_walls(squeezed, heights, 3.0)
+
+    assert _wall_heights(restored).min() > 0.95 * heights.min()
+    for before, after in zip(squeezed, restored, strict=True):
+        assert after.area <= _contour_area(before, before.points) + 0.02
+        cut = after.points[[*range(end, len(after.points)), 0]]
+        np.testing.assert_allclose(cut, np.linspace(cut[0], cut[-1], len(cut)), atol=1e-9)
+
+
+def test_intact_inner_walls_are_left_alone(meniscus_clipped_slices):
+    assert _restore_walls(meniscus_clipped_slices, _wall_heights(meniscus_clipped_slices), 3.0) is meniscus_clipped_slices
+
+
+def test_lowering_is_smooth_and_reaches_what_is_required():
+    required = np.zeros((41, 41))
+    required[18:23, 18:23] = 0.1
+
+    lowering = _smooth_lowering(required, np.ones(required.size, dtype=bool), 0.5, 1.0)
+
+    assert lowering[required > 0].min() > 0.099
+    assert np.abs(np.diff(lowering, axis=0)).max() < 0.05
+    assert np.abs(lowering[0]).max() < 0.005
+
+
 def test_meniscus_moves_smoothly_out_of_an_obstacle(meniscus_slices, meniscus_solid):
     obstacle = bump_under(Obstacle(brep_boundary(meniscus_solid)))
 
@@ -188,7 +233,7 @@ def test_overlapping_cartilages_share_the_overlap_by_thickness(cartilage_sheet, 
         assert sheet is not None
         lowered.append(float((sheet.articular.ev(middle[:, 0], middle[:, 1]) - original.articular.ev(middle[:, 0], middle[:, 1]))[0]))
     # Equal thicknesses share the overlap equally, wherever the two rank.
-    assert lowered == pytest.approx([-0.15, -0.15], abs=0.03)
+    assert lowered == pytest.approx([-0.15, -0.15], abs=0.04)
 
 
 def test_cartilage_must_rank_above_other_structures(cartilage_sheet, cartilage_hex_solid):

@@ -23,12 +23,14 @@
   "cartilage": {
     "element_size": 1.5,
     "elements_through": 4,
-    "optimize": true
+    "optimize": true,
+    "surface_deviation": 0.03
   },
   "femoral_cartilage": {
     "element_size": 1.5,
     "elements_through": 4,
-    "optimize": true
+    "optimize": true,
+    "surface_deviation": 0.03
   },
   "femur": {
     "element_type": "tet4",

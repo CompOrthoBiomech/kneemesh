@@ -22,6 +22,7 @@ def fit_femoral_sheet(
     perimeter_inset: float = 0.0,
     min_thickness: float = DEFAULT_MIN_THICKNESS_HEXAHEDRAL,
     hole_thickness: float = 0.0,
+    articular_smoothing: float = 0.0,
 ) -> CartilageSheet:
     """Fit the femoral cartilage as a sheet over the cylinder its bone side wraps.
 
@@ -32,4 +33,4 @@ def fit_femoral_sheet(
         ValueError: If a parameter is out of range, the sides wrap too far
             around to unroll, or they do not overlap enough.
     """
-    return fit_sheet(sides, perimeter_radius, perimeter_inset, min_thickness, hole_thickness, CylinderFrame.fit(sides))
+    return fit_sheet(sides, perimeter_radius, perimeter_inset, min_thickness, hole_thickness, CylinderFrame.fit(sides), articular_smoothing)

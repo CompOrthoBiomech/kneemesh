@@ -21,6 +21,8 @@ import SimpleITK as sitk
 from loguru import logger
 from scipy.interpolate import RectBivariateSpline, griddata
 from scipy.ndimage import gaussian_filter, gaussian_filter1d
+from scipy.sparse import csc_array, csr_array, diags_array, eye_array, vstack
+from scipy.sparse.linalg import splu
 from scipy.spatial import KDTree
 from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 from vtkmodules.vtkCommonDataModel import vtkImageData
@@ -66,6 +68,8 @@ _HEIGHT_SMOOTHING_PIXELS = 2.0
 # Width of the smooth maximum that thickens thin regions, as a fraction of the minimum thickness.
 _THICKENING_BLEND = 0.5
 _SPLINE_ORDER = 3
+# Articular smoothing reaches its full length this many lengths inside the perimeter, from none at it.
+_SMOOTHING_FADE = 3.0
 # Spacing, in physical units, of the domain grid each side's surface interpolates, and the grid's margin beyond the perimeter in spacings.
 _SURFACE_SPACING = 0.5
 _SURFACE_MARGIN = 3
@@ -321,6 +325,32 @@ def surface_grid(sheet: CartilageSheet) -> tuple[np.ndarray, np.ndarray]:
     return s, t
 
 
+def plate_bending(region: np.ndarray, spacing: float) -> csr_array:
+    """Return the matrix taking values at a grid's region, in the order region indexes them, to their second derivatives within it.
+
+    The rows are the second derivatives along each axis and sqrt(2) times the
+    mixed one, wherever all their points lie in the region, so the sum of
+    their squares is a thin plate's bending energy density with free edges.
+    """
+    numbers = np.full(region.shape, -1)
+    numbers[region] = np.arange(np.count_nonzero(region))
+    count = int(region.sum())
+    blocks = []
+    root = np.sqrt(2.0)
+    stencils = (
+        ((numbers[:-2], 1.0), (numbers[1:-1], -2.0), (numbers[2:], 1.0)),
+        ((numbers[:, :-2], 1.0), (numbers[:, 1:-1], -2.0), (numbers[:, 2:], 1.0)),
+        ((numbers[:-1, :-1], root), (numbers[1:, :-1], -root), (numbers[:-1, 1:], -root), (numbers[1:, 1:], root)),
+    )
+    for stencil in stencils:
+        columns = np.stack([index.ravel() for index, _ in stencil], axis=1)
+        columns = columns[(columns >= 0).all(axis=1)]
+        values = np.tile([weight / spacing**2 for _, weight in stencil], (len(columns), 1))
+        rows = np.repeat(np.arange(len(columns)), len(stencil))
+        blocks.append(csr_array((values.ravel(), (rows, columns.ravel())), shape=(len(columns), count)))
+    return csr_array(vstack(blocks))
+
+
 def lower_articular(sheet: CartilageSheet, s: np.ndarray, t: np.ndarray, lowering: np.ndarray) -> CartilageSheet:
     """Return a sheet whose articular side is lowered toward its bone side by (len(s), len(t)) amounts over a domain grid.
 
@@ -339,6 +369,7 @@ def fit_sheet(
     min_thickness: float = DEFAULT_MIN_THICKNESS_HEXAHEDRAL,
     hole_thickness: float = 0.0,
     frame: SheetFrame | None = None,
+    articular_smoothing: float = 0.0,
 ) -> CartilageSheet:
     """Fit a cartilage sheet to the two sides of a cartilage surface.
 
@@ -357,7 +388,12 @@ def fit_sheet(
     they become holes.
 
     Heights are interpolated linearly between each side's points on a grid,
-    smoothed lightly, and fitted with bicubic splines. Where the thickness
+    smoothed lightly, and fitted with bicubic splines. With
+    articular_smoothing, the articular side's heights are then smoothed as a
+    thin plate (_Grid.plate_smoothed), since it is in contact: bumps narrower
+    than about 6 times that length are flattened, while slopes and the
+    sheet's mean thickness are kept. The smoothing fades out toward the
+    perimeter, where the rim rolls down. Where the thickness
     falls below min_thickness of the mean, the bone side is lowered to that
     thickness by a smooth maximum, leaving the articular side alone.
 
@@ -385,6 +421,9 @@ def fit_sheet(
             become holes; others are thickened. Holes are rounded like the
             perimeter, so those narrower than perimeter_radius vanish. 0
             makes no holes.
+        frame: Maps points to domain points and heights, or None for the plane.
+        articular_smoothing: Length scale of smoothing the articular side, in
+            physical units. 0 does not smooth it.
 
     Returns:
         The fitted sheet.
@@ -401,6 +440,8 @@ def fit_sheet(
         raise ValueError(f"min_thickness must be in (0, 1), got {min_thickness}")
     if not 0 <= hole_thickness < min_thickness:
         raise ValueError(f"hole_thickness must be at least 0 and below min_thickness {min_thickness}, got {hole_thickness}")
+    if articular_smoothing < 0:
+        raise ValueError(f"articular_smoothing must not be negative, got {articular_smoothing}")
 
     frame = frame or PlaneFrame.fit(sides)
     articular_plane, articular_z = frame.local(sides.articular)
@@ -422,6 +463,13 @@ def fit_sheet(
     perimeter = _ccw(resample_closed(max(grid.contours(outline, 0.0), key=_loop_length), _OUTLINE_POINTS))
 
     articular = grid.heights(articular_plane, articular_z)
+    if articular_smoothing:
+        smoothed = grid.plate_smoothed(articular, -outline, articular_smoothing)
+        moves = np.abs(smoothed - articular)[inside]
+        logger.debug(
+            "Smoothed the articular side over {:.3g}, moving it by {:.3g} on average, {:.3g} at most", articular_smoothing, moves.mean(), moves.max()
+        )
+        articular = smoothed
     bone = grid.heights(bone_plane, bone_z)
     thickness = articular - bone
     mean_thickness = float(thickness[inside].mean())
@@ -577,6 +625,23 @@ class _Grid:
         missing = np.isnan(values)
         values[missing] = griddata(points, heights, centers[missing], method="nearest")
         return gaussian_filter(values.reshape(self.shape), _HEIGHT_SMOOTHING_PIXELS, mode="nearest")
+
+    def plate_smoothed(self, heights: np.ndarray, depth: np.ndarray, length: float) -> np.ndarray:
+        """Heights smoothed as a thin plate where depth, the distance inside the perimeter, is positive, and unchanged elsewhere.
+
+        They minimize the sum of their squared changes plus that of their
+        squared second derivatives times length^4. The length grows from 0 at
+        the perimeter to its full value _SMOOTHING_FADE times as far inside,
+        since the sheet's rim rolls down too sharply to tell from a bump.
+        """
+        region = depth > 0
+        squared_lengths = (length * np.minimum(depth[region] / (_SMOOTHING_FADE * length), 1.0)) ** 2
+        bending = plate_bending(region, self.pixel)
+        members = abs(bending).sign()
+        bending = diags_array((members @ squared_lengths) / members.sum(axis=1)) @ bending
+        smoothed = heights.copy()
+        smoothed[region] = splu(csc_array(eye_array(len(squared_lengths)) + bending.T @ bending)).solve(heights[region])
+        return smoothed
 
     def distance(self, mask: np.ndarray) -> np.ndarray:
         """Signed distance to a mask's outline in physical units, negative inside."""

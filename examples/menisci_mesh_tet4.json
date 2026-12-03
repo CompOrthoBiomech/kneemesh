@@ -1,7 +1,7 @@
 {
   "breps": {
-    "lateral_meniscus": "examples/lateral_meniscus.brep",
-    "medial_meniscus": "examples/medial_meniscus.brep"
+    "lateral_meniscus": "examples/lateral_meniscus_tet.brep",
+    "medial_meniscus": "examples/medial_meniscus_tet.brep"
   },
   "element_type": "tet4",
   "output": "_{element_type}.vtk",

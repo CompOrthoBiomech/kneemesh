@@ -1,11 +1,12 @@
 import math
+from dataclasses import replace
 
 import gmsh
 import numpy as np
 import pytest
 
 from kneemesh.brep import gmsh_session
-from kneemesh.geo.sheet import _outward_normals, fit_sheet, sheet_to_brep
+from kneemesh.geo.sheet import _nearest_on_loop, _outward_normals, fit_sheet, plate_bending, sheet_to_brep, surface_grid
 from kneemesh.tet_meshing import import_solid, tetrahedral_mesh
 
 # The cartilage_segmentation fixture's ellipse semi-axes and the centers of its thin dip and defect, in mm.
@@ -264,3 +265,34 @@ def test_plane_frame_round_trips(cartilage_sheet):
     points = np.random.default_rng(0).uniform(-10, 10, (20, 3))
 
     assert frame.physical(*frame.local(points)) == pytest.approx(points, abs=1e-12)
+
+
+def test_articular_smoothing_flattens_bumps_and_keeps_the_rim_and_thickness(cartilage_sides):
+    rng = np.random.default_rng(0)
+    noisy = replace(cartilage_sides, articular=cartilage_sides.articular + rng.normal(0, 0.05, (len(cartilage_sides.articular), 1)) * [0, 0, 1])
+    rough, smooth = (fit_sheet(noisy, articular_smoothing=length) for length in (0.0, 1.0))
+    s, t = np.meshgrid(*surface_grid(rough), indexing="ij")
+    heights = [sheet.articular.ev(s.ravel(), t.ravel()).reshape(s.shape) for sheet in (rough, smooth)]
+    points = np.column_stack((s.ravel(), t.ravel()))
+    covered = rough.covers(points).reshape(s.shape)
+    distance = _nearest_on_loop(rough.perimeter, points)[0].reshape(s.shape)
+
+    def waviness(field):
+        return np.std(np.diff(field, 4, axis=0)[(covered & (distance > 3))[2:-2]])
+
+    assert waviness(heights[1]) < 0.5 * waviness(heights[0])
+    assert (heights[1] - heights[0])[covered].mean() == pytest.approx(0.0, abs=0.005)
+    # The smoothing fades to nothing at the perimeter.
+    np.testing.assert_allclose(smooth.articular.ev(*smooth.perimeter.T), rough.articular.ev(*rough.perimeter.T), atol=0.01)
+    np.testing.assert_array_equal(smooth.perimeter, rough.perimeter)
+
+
+def test_plate_bending_is_zero_for_planes_and_not_for_bumps():
+    region = np.ones((8, 9), dtype=bool)
+    region[2:4, 3:5] = False
+    rows, columns = np.nonzero(region)
+    bending = plate_bending(region, 0.5)
+
+    np.testing.assert_allclose(bending @ (1 + 2.0 * rows - 3.0 * columns), 0.0, atol=1e-9)
+    # x^2 / 2 has second derivative 1 along x, the rows.
+    assert np.abs(bending @ (0.5 * (0.5 * rows) ** 2)).max() == pytest.approx(1.0)

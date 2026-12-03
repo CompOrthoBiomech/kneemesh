@@ -2,10 +2,9 @@
 
 import tempfile
 import uuid
-from collections.abc import Generator, Sequence
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from itertools import pairwise
 from pathlib import Path
 
 import gmsh
@@ -20,9 +19,6 @@ from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData, vtkPolyLine
 from kneemesh.vol import ContourSlice
 
 MAX_SPLINE_ORDER = 25  # Open Cascade's limit on B-spline degree.
-
-# Width, as a fraction of a loop's length, of the Gaussian weighting turns near butterfly splits.
-_SPLIT_TURN_WIDTH = 1 / 16
 
 
 @dataclass(frozen=True)
@@ -195,32 +191,6 @@ def add_closed_wire(spline: BSpline, point_count: int) -> int:
     return gmsh.model.occ.addWire([curve], checkClosed=True)
 
 
-def split_periodic_spline(spline: BSpline, parameters: np.ndarray) -> list[BSpline]:
-    """Split a periodic spline exactly into clamped splines at parameters.
-
-    parameters must be sorted, distinct, and start at 0, so the last piece ends at 1.
-    """
-    degree = spline.k
-    splits = [float(parameter) for parameter in parameters] + [1.0]
-
-    # Raising a knot's multiplicity to the degree makes the curve pass through
-    # a pole there, so the poles between two such knots define that piece alone.
-    refined = BSpline(spline.t, spline.c, degree)
-    for split in splits:
-        missing = degree - int(np.sum(refined.t == split))
-        if missing > 0:
-            refined = refined.insert_knot(split, missing)
-    # Index from a start knot's last copy and an end knot's first, which also
-    # holds where scipy clamps the ends of a degree 1 spline instead of padding.
-    pieces = []
-    for start, end in pairwise(splits):
-        after_start = int(np.flatnonzero(refined.t == start)[-1]) + 1
-        at_end = int(np.flatnonzero(refined.t == end)[0])
-        knots = np.concatenate(([start] * (degree + 1), refined.t[after_start:at_end], [end] * (degree + 1)))
-        pieces.append(BSpline(knots, refined.c[after_start - 1 - degree : at_end], degree))
-    return pieces
-
-
 def add_closed_points(poles: np.ndarray) -> list[int]:
     """Add a point per pole, returning their tags with the first repeated at the end.
 
@@ -311,44 +281,3 @@ def sample_closed(loop: np.ndarray, fractions: np.ndarray) -> np.ndarray:
         spline.Evaluate([float(fraction), 0.0, 0.0], point, derivatives)
         result[index] = point
     return result[:, :dimension]
-
-
-def butterfly_split_indices(loops: Sequence[np.ndarray], turns: np.ndarray | None = None) -> np.ndarray:
-    """Return four sorted point indices splitting every loop into the arcs of a butterfly partition.
-
-    The splits divide the loop into arcs of equal length, by chord length
-    averaged over all loops. Their rotation minimizes the turning angle,
-    averaged over all loops, near them: each point's turn is weighted by a
-    Gaussian of its distance from the nearest split. The first split is a
-    point index and the others may fall between points.
-
-    Args:
-        loops: (N, D) points around closed loops, all with the same N, without the first repeated.
-        turns: Cost of a split near each point, by default the turning angle
-            averaged over all loops. Negative costs draw splits toward a point.
-    """
-    if turns is None:
-        turns = np.mean([turning_angles(points) for points in loops], axis=0)
-    positions = np.mean([chord_parameters(points) for points in loops], axis=0)
-    count = len(turns)
-    offsets = np.arange(4) / 4
-
-    def cost(start: int) -> float:
-        distances = np.abs(positions[:count, None] - (positions[start] + offsets)) % 1.0
-        distances = np.minimum(distances, 1.0 - distances)
-        return float(np.sum(turns[:, None] * np.exp(-0.5 * (distances / _SPLIT_TURN_WIDTH) ** 2)))
-
-    start = min(range(count), key=cost)
-    # Unwrap one turn past the end so splits beyond the last point map to indices above count.
-    unwrapped = np.concatenate((positions[:count], positions[:count] + 1.0, [2.0]))
-    splits = np.interp(positions[start] + offsets, unwrapped, np.arange(2 * count + 1))
-    logger.debug("Butterfly splits at loop indices {}", np.round(splits % count, 2).tolist())
-    return splits
-
-
-def turning_angles(points: np.ndarray) -> np.ndarray:
-    """Return the angle in radians that a closed loop of (N, D) points turns at each point."""
-    incoming = points - np.roll(points, 1, axis=0)
-    outgoing = np.roll(points, -1, axis=0) - points
-    cosines = np.sum(incoming * outgoing, axis=1) / (np.linalg.norm(incoming, axis=1) * np.linalg.norm(outgoing, axis=1))
-    return np.arccos(np.clip(cosines, -1.0, 1.0))

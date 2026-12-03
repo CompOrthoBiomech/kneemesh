@@ -231,12 +231,15 @@ def test_meniscus_and_cartilage_weigh_aspect_ratios_by_default():
     assert CartilageMesh().warp_weight == 0.0
 
 
-def test_menisci_default_to_smooth_contact_surfaces():
+def test_menisci_and_cartilage_default_to_smooth_contact_surfaces():
     assert MeniscusBrep().slice_smoothing == 3.0
     assert MeniscusMesh().surface_deviation == 0.03
     assert MeniscusMesh().roughness_weight == 100.0
-    assert CartilageMesh().surface_deviation == 0.1
-    assert CartilageMesh().roughness_weight == 0.0
+    for section in (CartilageMesh(), FemoralCartilageMesh()):
+        assert section.surface_deviation == 0.03
+        assert section.roughness_weight == 100.0
+    for section in (CartilageBrep(), FemoralCartilageBrep()):
+        assert section.articular_smoothing == 1.0
     with pytest.raises(pydantic.ValidationError):
         CartilageMesh(aspect_weight=-1.0)
     with pytest.raises(pydantic.ValidationError):
@@ -244,7 +247,7 @@ def test_menisci_default_to_smooth_contact_surfaces():
 
 
 def test_butterfly_inner_block_and_radial_divisions():
-    assert MeniscusBrep().inner_block_scale == 0.5
+    assert MeniscusBrep().inner_block_scale == 0.6
     assert MeniscusMesh().radial_divisions is None
     assert MeniscusMesh.model_validate({"radial_divisions": "none"}).radial_divisions is None
     assert MeniscusMesh.model_validate({"radial_divisions": "2"}).radial_divisions == 2

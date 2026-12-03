@@ -19,10 +19,12 @@
     "slice_smoothing": 3.0
   },
   "cartilage": {
-    "hex_blocks": true
+    "hex_blocks": true,
+    "articular_smoothing": 1.0
   },
   "femoral_cartilage": {
-    "hex_blocks": true
+    "hex_blocks": true,
+    "articular_smoothing": 1.0
   },
   "femur": {
     "shaft_cut_fraction": 0.4

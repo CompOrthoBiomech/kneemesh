@@ -26,7 +26,6 @@ from kneemesh.brep import (
     add_closed_wire,
     add_periodic_swept_surface,
     add_swept_surface,
-    butterfly_split_indices,
     chord_parameters,
     clamped_interpolation,
     export_brep,
@@ -36,7 +35,6 @@ from kneemesh.brep import (
     periodic_spline,
     resample_closed,
     sample_closed,
-    split_periodic_spline,
 )
 from kneemesh.vol import ContourSlice, require_3d_label_map
 
@@ -82,11 +80,24 @@ DEFAULT_GROOVE_RATIO = 0.25
 """Default depth, as a fraction of their width, up to which a section's concavities are filled in as noise (see slice_isocontour)."""
 
 _DEFAULT_CAP_OFFSET_RADII = 0.25
-_PIECE_SAMPLES = 20
+_PIECE_SAMPLES = 28
+# Butterfly splits lie where the contour's tangent has turned this many degrees from the inner edge, and from the outer
+# side opposite it. Turning is measured at _SPLIT_SAMPLES points, smoothed over _TURN_SMOOTHING of them, and the splits are
+# smoothed along the curve over _SPLIT_SMOOTHING slices. The limits are fractions of the perimeter from the inner edge,
+# for the inner arc's half and for the first outer split, whose mirror image limits the second.
+_INNER_SPLIT_TURN = 50.0
+_OUTER_SPLIT_TURN = 45.0
+_SPLIT_SAMPLES = 2000
+_TURN_SMOOTHING = 0.006
+_SPLIT_SMOOTHING = 3.0
+_INNER_SPLIT_LIMITS = (0.045, 0.125)
+_OUTER_SPLIT_LIMITS = (0.2, 0.47)
+# The inner block's corners on the thin side lie this fraction of the rest of the way out to their splits.
+_THIN_SIDE_REACH = 0.5
 _MIN_HEX_POINTS = 8
 
-DEFAULT_INNER_BLOCK_SCALE = 0.5
-"""Default fraction of the way from a section's centroid to its split points at which the butterfly's inner block corners lie."""
+DEFAULT_INNER_BLOCK_SCALE = 0.6
+"""Default fraction of the way from a section's centroid to its outer split points at which the butterfly's inner block corners lie."""
 
 
 def centerline(label_map: sitk.Image, label: int = 1) -> BSpline:
@@ -425,16 +436,17 @@ def contours_to_hex_blocks(slices: list[ContourSlice], spline_order: int = 3, in
 
     The section is split with a butterfly (O-grid) partition: an inner
     quadrilateral surrounded by four blocks, one for each of four arcs of the
-    boundary. Every boundary point meets a spoke running inward, so the cells
-    along the boundary stay close to square even at its sharp corners. A
-    partition that puts block corners at those corners instead gives cells
-    there the corner's angle, or nearly 180 degrees where smoothing rounds it.
+    boundary. The arcs are the thin inner edge, the contact sides above and
+    below it, and the outer side, split at the shoulders where the contour
+    turns from one to the next (_butterfly_splits), so the blocks' edges
+    follow the meniscus's high curvature. Where the section turns round
+    toward the horns, the arcs grow toward equal quarters.
 
-    The four split points divide each contour into arcs of equal length,
-    rotated to keep them as far as possible from the sharpest turns averaged
-    over all slices. Straight spokes run from each split point to a corner of
-    the inner quadrilateral, inner_block_scale of the way from the section's
-    centroid to the split point.
+    Straight spokes run from each split point to a corner of the inner
+    quadrilateral, inner_block_scale of the way from the section's centroid
+    to the outer two split points, and farther, half the rest of the way, to
+    the inner two: spokes that left them for nearer the centroid would run
+    almost along the contact sides and shear the cells beside them.
 
     The blocks' faces are B-spline surfaces interpolating the slices with a
     knot vector shared by every face along the curve, so neighboring faces
@@ -448,8 +460,8 @@ def contours_to_hex_blocks(slices: list[ContourSlice], spline_order: int = 3, in
         spline_order: Polynomial degree of the section curves. The degree along
             the curve is at most 3.
         inner_block_scale: Fraction of the way from each section's centroid to
-            its split points at which the inner block's corners lie, so smaller
-            values shrink the inner block toward the centerline and lengthen
+            its outer split points at which the inner block's corners lie,
+            the corners toward the thin inner edge following it, so smaller values shrink the inner block toward the centerline and lengthen
             the spokes.
 
     Returns:
@@ -469,18 +481,18 @@ def contours_to_hex_blocks(slices: list[ContourSlice], spline_order: int = 3, in
     if len(slices[0].points) < _MIN_HEX_POINTS:
         raise ValueError(f"Hexahedral blocks need at least {_MIN_HEX_POINTS} points on each contour")
 
-    splits = butterfly_split_indices([contour.points for contour in slices])
     samples = np.linspace(0.0, 1.0, _PIECE_SAMPLES)
-    # pieces[slice][arc] holds points along the four boundary arcs; arc i runs from split i to split i + 1.
+    curves = [periodic_spline(_project_onto_plane(contour), spline_order) for contour in slices]
+    thin_scale = inner_block_scale + _THIN_SIDE_REACH * (1 - inner_block_scale)
+    # pieces[slice][arc] holds points along the four boundary arcs; arc i runs from split i to split i + 1, and arc 3 is the inner edge.
     pieces, inner_corners = [], []
-    for contour in slices:
-        points = np.roll(_project_onto_plane(contour), -int(splits[0]), axis=0)
-        parameters = np.interp(splits - splits[0], np.arange(len(points) + 1), chord_parameters(points))
-        curves = split_periodic_spline(periodic_spline(points, spline_order), parameters)
-        slice_pieces = [curve(curve.t[0] + samples * (curve.t[-1] - curve.t[0])) for curve in curves]
+    for contour, curve, splits in zip(slices, curves, _butterfly_splits(slices, curves), strict=True):
+        ends = np.append(splits, splits[0] + 1.0)
+        slice_pieces = [curve((start + samples * (end - start)) % 1.0) for start, end in pairwise(ends)]
         centroid = _section_centroid(contour)
         pieces.append(slice_pieces)
-        inner_corners.append([centroid + inner_block_scale * (piece[0] - centroid) for piece in slice_pieces])
+        scales = (thin_scale, inner_block_scale, inner_block_scale, thin_scale)
+        inner_corners.append([centroid + scale * (piece[0] - centroid) for scale, piece in zip(scales, slice_pieces, strict=True)])
 
     centers = np.array([contour.center for contour in slices])
     along = open_chord_parameters(centers)
@@ -517,6 +529,53 @@ def contours_to_hex_blocks(slices: list[ContourSlice], spline_order: int = 3, in
         gmsh.model.occ.fragment(blocks[:1], blocks[1:])
         gmsh.model.occ.synchronize()
         return export_brep()
+
+
+def _butterfly_splits(slices: list[ContourSlice], curves: list[BSpline]) -> np.ndarray:
+    """Return the parameters of each contour's curve at which a butterfly partition splits it, (slices, 4), increasing.
+
+    The first and last split lie either side of the sharpest corner, the
+    thin inner edge, which is midway between the last point and the first
+    (_follow_corners), where the tangent has turned _INNER_SPLIT_TURN from its
+    direction there: on the shoulders of a thin edge, and about an eighth of
+    the way around a round section. The other two lie where it has turned to
+    _OUTER_SPLIT_TURN either side of the opposite direction, on a wedge's
+    outer corners. A clipped contour's first and last splits are its cut's
+    corners. Positions, as fractions of the perimeter from the inner edge,
+    are kept within limits and smoothed along the curve, since the blocks'
+    faces follow them.
+    """
+    samples = np.arange(_SPLIT_SAMPLES) / _SPLIT_SAMPLES
+    turns = np.radians([_INNER_SPLIT_TURN, 180 - _OUTER_SPLIT_TURN, 180 + _OUTER_SPLIT_TURN, 360 - _INNER_SPLIT_TURN])
+    inner, outer = _INNER_SPLIT_LIMITS, _OUTER_SPLIT_LIMITS
+    low = np.array([inner[0], outer[0], 1 - outer[1], 1 - inner[1]])
+    high = np.array([inner[1], outer[1], 1 - outer[0], 1 - inner[0]])
+    fractions, tips, lengths = np.empty((len(slices), 4)), np.empty(len(slices)), []
+    for index, (contour, curve) in enumerate(zip(slices, curves, strict=True)):
+        points = curve(samples)
+        edges = np.roll(points, -1, axis=0) - points
+        steps = np.linalg.norm(edges, axis=1)
+        length = np.concatenate(([0.0], np.cumsum(steps))) / steps.sum()
+        angles = np.unwrap(np.arctan2(edges @ contour.v_axis, edges @ contour.u_axis))
+        # Three turns around, so smoothing and looking up positions across the start need no wrapping.
+        angles = gaussian_filter1d(np.concatenate([angles + 2 * np.pi * turn for turn in (-1, 0, 1)]), _TURN_SMOOTHING * _SPLIT_SAMPLES)
+        # A concave stretch turns back; its points count as not turning. The slope keeps the angles invertible on straight ones.
+        angles = np.maximum.accumulate(angles) + 1e-9 * np.arange(len(angles))
+        middles = np.concatenate([length[:-1] + 0.5 / _SPLIT_SAMPLES + turn for turn in (-1, 0, 1)])
+        knots = chord_parameters(contour.points)
+        corner = knots[-2] if contour.straight_from is None else knots[contour.straight_from]
+        tips[index] = np.interp((corner + 1) / 2, np.append(samples, 1.0), length) - 1
+        fractions[index] = np.interp(np.interp(tips[index], middles, angles) + turns, angles, middles) - tips[index]
+        lengths.append(length)
+    fractions = gaussian_filter1d(np.clip(fractions, low, high), _SPLIT_SMOOTHING, axis=0, mode="nearest")
+    parameters = np.empty_like(fractions)
+    for index, (contour, length) in enumerate(zip(slices, lengths, strict=True)):
+        around = np.concatenate([length[:-1] - 1, length])
+        parameters[index] = np.interp(fractions[index] + tips[index], around, np.concatenate([samples - 1, np.append(samples, 1.0)]))
+        if contour.straight_from is not None:
+            parameters[index, [0, 3]] = 0.0, chord_parameters(contour.points)[contour.straight_from]
+    logger.debug("Butterfly splits at fractions {} of the perimeter from the inner edge, on average", np.round(fractions.mean(axis=0), 3).tolist())
+    return parameters
 
 
 def _plane_overlaps(slices: list[ContourSlice], margin: float) -> np.ndarray:

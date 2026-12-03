@@ -16,5 +16,11 @@
   },
   "tibia": {
     "shaft_cut_fraction": 0.3
+  },
+  "cartilage": {
+    "articular_smoothing": 1.0
+  },
+  "femoral_cartilage": {
+    "articular_smoothing": 1.0
   }
 }

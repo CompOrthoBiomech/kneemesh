@@ -71,6 +71,11 @@ _STEP_GROWTH = 1.5
 _CONVERGENCE = 1e-7
 _VOLUME_ROUNDS = 3
 _UNTANGLE_TARGET = 0.2
+# Folded high-order elements: each round scales their high-order nodes' offsets by _RELAXATION, for at most _RELAXATION_ROUNDS,
+# until they reach _UNTANGLE_TARGET or _STRAIGHT_SHARE of their straight-sided scaled Jacobian.
+_RELAXATION = 0.9
+_RELAXATION_ROUNDS = 40
+_STRAIGHT_SHARE = 0.8
 # Smallest corner scaled Jacobian untangling stops at. Stopping as soon as none is inverted could leave a corner
 # at 1e-11, where 1 / SJ is so steep that optimization's first step backtracks below _MIN_STEP and stalls.
 _UNTANGLE_MARGIN = 0.01
@@ -690,8 +695,9 @@ def optimize_hexahedral_mesh(
         )
 
     corners = _hexahedron_corners(mesh)
-    samples = _gauss_samples(mesh)
     before = mesh_quality(mesh)
+    mesh = _relax_curvature(mesh, corners)
+    samples = _gauss_samples(mesh)
     constraints = _constraints(mesh.nodes, corners, surface_deviation, surface_travel, feature_angle, preserve_volume, mesh.straight_lines)
     positions = constraints.place_lines(mesh.nodes)
     if laplacian_iterations:
@@ -1121,6 +1127,58 @@ def _local_sizes(nodes: np.ndarray, corners: np.ndarray) -> np.ndarray:
     return totals / np.maximum(counts, 1)
 
 
+def _relax_curvature(mesh: Mesh, corners: np.ndarray) -> Mesh:
+    """Move high-order nodes toward their straight-sided positions where the curvature they give an element folds it.
+
+    An edge that bends around a sharp ridge, such as the meniscus's inner
+    edge, between two corner nodes can invert the element at its ends though
+    its corners are well placed. Moving the corners alone, as optimization
+    does, keeps the bend. Here the high-order nodes of each element below
+    _UNTANGLE_TARGET at any corner or Gauss point, or below _STRAIGHT_SHARE
+    of what it would have straight-sided if that is less, take a smaller
+    share of their offsets from their trilinear positions, in rounds, until
+    none is. Elements inverted even straight-sided are left to untangling.
+    """
+    curved = {name: connectivity for name, connectivity in mesh.elements.items() if connectivity.shape[1] > 8}
+    if not curved:
+        return mesh
+    straight = mesh.nodes.copy()
+    with gmsh_session():
+        for name, connectivity in curved.items():
+            weights = _trilinear_weights(mesh, name)
+            straight[connectivity[:, 8:]] = np.einsum("nc,ecx->enx", weights, mesh.nodes[connectivity[:, :8]])
+    offsets = mesh.nodes - straight
+    samples = _gauss_samples(mesh)
+    limits = _element_scaled_jacobians(mesh.nodes, corners, [replace(sample, offsets=np.zeros_like(sample.offsets)) for sample in samples])
+    targets = np.where(limits > 0, np.minimum(_UNTANGLE_TARGET, _STRAIGHT_SHARE * limits), -np.inf)
+    shares = np.ones(len(mesh.nodes))
+    relaxed = mesh
+    for round_index in range(_RELAXATION_ROUNDS):
+        quality = _element_scaled_jacobians(relaxed.nodes, corners, samples)
+        poor = quality < targets
+        if not poor.any():
+            break
+        # The last round makes whatever is still poor straight-sided, which meets its target.
+        factor = _RELAXATION if round_index < _RELAXATION_ROUNDS - 1 else 0.0
+        start = 0
+        for connectivity in mesh.elements.values():
+            rows = poor[start : start + len(connectivity)]
+            start += len(connectivity)
+            shares[np.unique(connectivity[rows, 8:])] *= factor
+        relaxed = replace(mesh, nodes=straight + shares[:, None] * offsets)
+        samples = _gauss_samples(relaxed)
+    moved = np.linalg.norm(relaxed.nodes - mesh.nodes, axis=1)
+    if moved.any():
+        logger.debug("Straightened the edges of folded elements, moving {} high-order nodes by up to {:.3g}", np.count_nonzero(moved), moved.max())
+    return relaxed
+
+
+def _trilinear_weights(mesh: Mesh, name: str) -> np.ndarray:
+    """Return the eight corners' trilinear shape functions at each high-order node of a hexahedron type, (n - 8, 8). Needs a gmsh session."""
+    local = np.reshape(gmsh.model.mesh.getElementProperties(mesh.element_types[name])[4], (-1, 3))
+    return np.prod(1 + local[8:, None, :] * local[None, :8, :], axis=-1) / 8
+
+
 def _move_high_order_nodes(mesh: Mesh, corners: np.ndarray, positions: np.ndarray) -> np.ndarray:
     """Return the original nodes with corners at positions and high-order nodes moved trilinearly with them."""
     displacement = positions - mesh.nodes
@@ -1131,10 +1189,7 @@ def _move_high_order_nodes(mesh: Mesh, corners: np.ndarray, positions: np.ndarra
         for name, connectivity in mesh.elements.items():
             if connectivity.shape[1] == 8:
                 continue
-            local = np.reshape(gmsh.model.mesh.getElementProperties(mesh.element_types[name])[4], (-1, 3))
-            # Trilinear shape functions of the eight corners at each high-order node's local coordinates.
-            weights = np.prod(1 + local[8:, None, :] * local[None, :8, :], axis=-1) / 8
-            moved = np.einsum("nc,ecx->enx", weights, displacement[connectivity[:, :8]])
+            moved = np.einsum("nc,ecx->enx", _trilinear_weights(mesh, name), displacement[connectivity[:, :8]])
             result[connectivity[:, 8:].ravel()] = mesh.nodes[connectivity[:, 8:].ravel()] + moved.reshape(-1, 3)
     return result
 

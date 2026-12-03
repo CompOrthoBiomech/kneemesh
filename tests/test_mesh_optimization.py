@@ -16,6 +16,7 @@ from kneemesh.mesh_optimization import (
     _local_sizes,
     _move_high_order_nodes,
     _objective,
+    _relax_curvature,
     _roughness,
     _untangling_objective,
     _warp_objective,
@@ -246,6 +247,53 @@ def test_aspect_weight_must_not_be_negative():
 def test_warp_weight_must_not_be_negative():
     with pytest.raises(ValueError, match="warp_weight"):
         optimize_hexahedral_mesh(cube_grid(2), warp_weight=-1.0)
+
+
+def folded_hexahedron():
+    """Two 20-node hexahedra side by side, the second's outer edges along y bent outward so far that its corners fold, and their straight positions."""
+    corners = np.array([[x, y, z] for x in (0.0, 1.0, 2.0) for y in (0.0, 1.0) for z in (0.0, 1.0)])
+
+    def corner(x, y, z):
+        return 4 * x + 2 * y + z
+
+    with gmsh_session():
+        local = np.reshape(gmsh.model.mesh.getElementProperties(17)[4], (-1, 3))
+    nodes, connectivity = list(corners), []
+    for cell in (0, 1):
+        ids = [corner(cell + (u > 0), int(v > 0), int(w > 0)) for u, v, w in local[:8]]
+        for point in local[8:] * 0.5 + 0.5 + [cell, 0, 0]:
+            found = next((index for index, node in enumerate(nodes) if np.allclose(node, point)), len(nodes))
+            if found == len(nodes):
+                nodes.append(point)
+            ids.append(found)
+        connectivity.append(ids)
+    straight = np.array(nodes)
+    bent = straight.copy()
+    outer = np.isclose(straight[:, 0], 2.0) & np.isclose(straight[:, 1], 0.5)
+    # The bend is sheared along the edge, as around a ridge that is not midway.
+    bent[outer] += [0.3, 0.35, 0.0]
+    return Mesh(bent, {"Hexahedron 20": np.array(connectivity)}, {"Hexahedron 20": 17}), straight
+
+
+def test_folded_high_order_elements_are_straightened_only_as_far_as_needed():
+    mesh, straight = folded_hexahedron()
+    assert scaled_jacobians(mesh)[1] < 0
+
+    relaxed = _relax_curvature(mesh, _hexahedron_corners(mesh))
+
+    assert scaled_jacobians(relaxed).min() >= 0.2 - 1e-9
+    kept = np.linalg.norm(relaxed.nodes - straight, axis=1) / np.maximum(np.linalg.norm(mesh.nodes - straight, axis=1), 1e-12)
+    bent = np.linalg.norm(mesh.nodes - straight, axis=1) > 0
+    assert (kept[bent] > 0.1).all()
+    assert (kept[bent] < 1).all()
+    np.testing.assert_allclose(relaxed.nodes[~bent], mesh.nodes[~bent], atol=1e-12)
+
+
+def test_valid_elements_keep_their_curvature():
+    mesh, straight = folded_hexahedron()
+    gentle = replace(mesh, nodes=straight + 0.2 * (mesh.nodes - straight))
+
+    assert _relax_curvature(gentle, _hexahedron_corners(gentle)) is gentle
 
 
 def test_roughness_weight_must_not_be_negative():

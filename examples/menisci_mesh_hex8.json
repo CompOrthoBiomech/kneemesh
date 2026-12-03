@@ -1,7 +1,7 @@
 {
   "breps": {
-    "lateral_meniscus": "examples/lateral_meniscus_hex8.brep",
-    "medial_meniscus": "examples/medial_meniscus_hex8.brep"
+    "lateral_meniscus": "examples/lateral_meniscus_hex.brep",
+    "medial_meniscus": "examples/medial_meniscus_hex.brep"
   },
   "element_type": "hex8",
   "output": "_{element_type}.vtk",
