@@ -29,3 +29,4 @@ wheels/
 docs/_build/
 coverage.xml
 .coverage
+.ipynb_checkpoints/

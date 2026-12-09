@@ -5,12 +5,15 @@ function returns Plotly traces or figures built from numpy arrays, so the
 notebooks run the same in Jupyter and in Google Colab.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+import os
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import gmsh
+import ipywidgets
 import numpy as np
 import plotly.graph_objects as go
 import SimpleITK as sitk
+from IPython.display import display
 from plotly.basedatatypes import BaseTraceType
 from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkCommonDataModel import vtkPolyData
@@ -56,6 +59,47 @@ _FACES = {
 _CORNERS = {"Tetrahedron": 4, "Hexahedron": 8, "Triangle": 3, "Quadrilateral": 4}
 # Triangles across the shortest side of a B-rep's bounding box when it is drawn.
 _BREP_DIVISIONS = 12
+
+INLINE_VARIABLE = "KNEEMESH_TUTORIAL_INLINE"
+"""Environment variable that, when set, makes explore draw its first run in the cell itself rather than in an Output widget.
+
+Headless clients such as nbclient wait out their whole timeout for a large
+figure displayed in an Output widget, so the notebook tests set it.
+"""
+
+
+def explore(function: Callable[..., None], button: str = "Build", **controls: ipywidgets.ValueWidget) -> None:
+    """Show controls for function's arguments, a button, and one output area that the button redraws.
+
+    function runs at once with the controls' starting values, and again with
+    their current values on every press of the button, its figures and text
+    replacing the last run's in the same area. An error shows its traceback
+    in the area, as ipywidgets.Output does. With INLINE_VARIABLE set, the
+    first run draws in the cell instead and its errors are raised.
+
+    Args:
+        function: Draws a result, taking each control's value by its name.
+        button: The button's label.
+        controls: A widget per argument of function, by the argument's name.
+    """
+    output = ipywidgets.Output()
+    run = ipywidgets.Button(description=button, button_style="primary", icon="play")
+
+    def update(_: object = None) -> None:
+        run.disabled, run.description = True, "Working..."
+        try:
+            with output:
+                output.clear_output(wait=True)
+                function(**{name: control.value for name, control in controls.items()})
+        finally:
+            run.disabled, run.description = False, button
+
+    run.on_click(update)
+    display(ipywidgets.VBox([*controls.values(), run, output]))
+    if os.environ.get(INLINE_VARIABLE):
+        function(**{name: control.value for name, control in controls.items()})
+    else:
+        update()
 
 
 def figure(*traces: BaseTraceType | Iterable[BaseTraceType], title: str | None = None, height: int = 520) -> go.Figure:
