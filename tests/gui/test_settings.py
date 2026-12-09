@@ -134,3 +134,13 @@ def test_overclosure_priority_errors_are_reported_on_its_form():
         LabelMapBrep.model_validate(settings.config_values("geometry", state))
 
     assert "must come first" in settings.validation_errors("geometry", error.value)[settings.section_key("geometry", "overclosure")]
+
+
+def test_layer_fractions_round_trip_through_the_state_as_text():
+    config = BrepMesh.model_validate({"cartilage": {"layer_fractions": [1, 2, 3]}})
+
+    state = settings.state_values("mesh", config)
+
+    assert state["mesh__cartilage__layer_fractions"] == "1.0, 2.0, 3.0"
+    assert settings.state_values("mesh")["mesh__cartilage__layer_fractions"] is None
+    assert BrepMesh.model_validate(settings.config_values("mesh", state)).cartilage.layer_fractions == [1.0, 2.0, 3.0]

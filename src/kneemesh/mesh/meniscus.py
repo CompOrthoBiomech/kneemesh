@@ -9,6 +9,9 @@ hexahedral_mesh takes either B-rep a meniscus's hexahedra are made from:
 - The five-block butterfly solid (geo.meniscus.contours_to_hex_blocks),
   whose blocks are meshed with structured, transfinite hexahedra.
 
+Either can be graded along its length, from a horn size at both caps to the
+circumferential size along the body.
+
 Both meshes of a meniscus have the sets "anterior_horn", "posterior_horn",
 and "body" besides "surface" (mesh_sets): the faces on the caps at either
 end and on the rest of its surface.
@@ -22,7 +25,7 @@ import numpy as np
 from loguru import logger
 
 from kneemesh.brep import BRep, gmsh_session
-from kneemesh.mesh.sheet import quadrangulate, stack_layers
+from kneemesh.mesh.sheet import graded_size, quadrangulate, stack_layers
 from kneemesh.mesh_sets import boundary_faces
 from kneemesh.tet_meshing import Mesh, gmsh_mesh, gmsh_options, import_solid, require_element_order
 
@@ -34,6 +37,10 @@ _MIN_WALL_SAMPLES = 16
 _LENGTH_SAMPLES = 200
 _BLOCK_SAMPLES = 33
 _QUADRANGLE_TYPES = {1: 3, 2: 10}
+# Samples along the length that a graded size is integrated over, and along each butterfly curve its nodes are placed by.
+_GRADING_SAMPLES = 2001
+DEFAULT_HORN_GRADIENT = 0.25
+"""Default change of the meniscus's hexahedra's edge length along it per unit of length from a horn's cap, toward circumferential_size."""
 
 
 def hexahedral_mesh(
@@ -43,12 +50,16 @@ def hexahedral_mesh(
     element_order: int = 1,
     second_order_incomplete: bool = False,
     radial_divisions: int | None = None,
+    horn_size: float | None = None,
+    horn_gradient: float = DEFAULT_HORN_GRADIENT,
 ) -> Mesh:
     """Mesh a meniscus's lofted solid with swept hexahedra, or its butterfly blocks with structured ones.
 
     Elements are about transverse_size across the meniscus's cross-section
     and circumferential_size along it, its length measured through the
-    sections' centroids.
+    sections' centroids. With horn_size, the edges along it are horn_size
+    at both caps and change by horn_gradient per unit of length from the
+    nearer cap to circumferential_size (see graded_positions).
 
     A solid of one lofted face and two planar caps, as
     geo.meniscus.contours_to_brep makes with planar caps, is swept: its
@@ -79,12 +90,16 @@ def hexahedral_mesh(
         radial_divisions: Butterfly blocks only: elements along each spoke,
             from the boundary to the inner block, or None to size them by
             the spokes' length over transverse_size.
+        horn_size: Edge length along the meniscus at the horns' caps, or None
+            for circumferential_size throughout.
+        horn_gradient: Change of the edge length along the meniscus per unit
+            of length from a cap, from horn_size to circumferential_size.
 
     Returns:
         The hexahedral mesh.
 
     Raises:
-        ValueError: If a size is not positive, radial_divisions is less than 1,
+        ValueError: If a size or horn_gradient is not positive, radial_divisions is less than 1,
             element_order is out of range, or brep is neither a lofted solid with planar caps nor a solid of
             six-sided blocks with planar caps.
     """
@@ -92,7 +107,12 @@ def hexahedral_mesh(
         raise ValueError(f"Element sizes must be positive, got {transverse_size} and {circumferential_size}")
     if radial_divisions is not None and radial_divisions < 1:
         raise ValueError(f"radial_divisions must be at least 1, got {radial_divisions}")
+    if horn_size is not None and horn_size <= 0:
+        raise ValueError(f"horn_size must be positive, got {horn_size}")
+    if horn_gradient <= 0:
+        raise ValueError(f"horn_gradient must be positive, got {horn_gradient}")
     require_element_order(element_order)
+    grading = _Grading(circumferential_size, horn_size, horn_gradient)
 
     with gmsh_session():
         import_solid(brep)
@@ -102,16 +122,56 @@ def hexahedral_mesh(
         if len(volumes) == 1 and len(caps) == 2 and others:
             if element_order > 2:
                 raise ValueError(f"Swept meniscus hexahedra are linear or quadratic, got element_order {element_order}")
-            layers, quadrangles = _swept_layers(_walls(others, caps), transverse_size, circumferential_size, element_order)
+            layers, quadrangles = _swept_layers(_walls(others, caps), transverse_size, grading, element_order)
         else:
-            return _block_mesh(volumes, caps, transverse_size, circumferential_size, radial_divisions, element_order, second_order_incomplete)
+            return _block_mesh(volumes, caps, transverse_size, grading, radial_divisions, element_order, second_order_incomplete)
     return _swept_mesh(layers, quadrangles, element_order, second_order_incomplete)
 
 
+@dataclass(frozen=True)
+class _Grading:
+    """Edge lengths along the meniscus: size, or graded from horn_size at the caps by gradient per unit of length."""
+
+    size: float
+    horn_size: float | None
+    gradient: float
+
+    def positions(self, length: float, order: int = 1) -> np.ndarray:
+        return graded_positions(length, self.size, self.horn_size, self.gradient, order)
+
+
+def graded_positions(
+    length: float, size: float, end_size: float | None = None, gradient: float = DEFAULT_HORN_GRADIENT, order: int = 1
+) -> np.ndarray:
+    """Return positions of nodes along a length, (elements * order + 1,) from 0 to length, edges about size apart or graded toward its ends.
+
+    Without end_size the edges are equal, round(length / size) of them. With
+    it, the target edge length h is end_size at both ends and changes
+    linearly by gradient per unit of distance from the nearer end to size,
+    which it reaches abs(size - end_size) / gradient in. The element count is
+    the integral of 1 / h along the length, rounded, and the nodes divide
+    that integral equally, so each edge is about h where it lies. The middle
+    nodes of high-order elements divide their element's share equally too.
+    """
+    if end_size is None or end_size == size:
+        elements = max(1, round(length / size))
+        return np.linspace(0.0, length, elements * order + 1)
+    along = np.linspace(0.0, length, _GRADING_SAMPLES)
+    density = 1 / graded_size(np.minimum(along, length - along), size, end_size, gradient)
+    counts = np.concatenate(([0.0], np.cumsum((density[1:] + density[:-1]) / 2 * np.diff(along))))
+    elements = max(1, round(float(counts[-1])))
+    return np.interp(np.linspace(0.0, counts[-1], elements * order + 1), counts, along)
+
+
 def _block_mesh(
-    volumes: list[int], caps: list[int], transverse_size: float, circumferential_size: float, radial: int | None, order: int, incomplete: bool
+    volumes: list[int], caps: list[int], transverse_size: float, grading: _Grading, radial: int | None, order: int, incomplete: bool
 ) -> Mesh:
-    """Mesh the current model's six-sided blocks with transfinite hexahedra of about the sizes given, radial along the spokes."""
+    """Mesh the current model's six-sided blocks with transfinite hexahedra of about the sizes given, radial along the spokes.
+
+    Graded along the meniscus, the curves between the caps are meshed first
+    and their nodes moved to the graded positions, each curve's share of
+    its own length, before the faces and volumes are meshed.
+    """
     six_sided = all(len(gmsh.model.getBoundary([(3, volume)], oriented=False)) == 6 for volume in volumes)
     if not six_sided or len(caps) != 2 * len(volumes):
         raise ValueError(
@@ -119,7 +179,8 @@ def _block_mesh(
             + "or a solid of six-sided blocks with planar caps, as contours_to_hex_blocks makes"
         )
     families, length = _cap_curve_families(caps)
-    along = max(1, round(length / circumferential_size))
+    positions = grading.positions(length)
+    along = len(positions) - 1
     divisions = [radial if radial is not None and family.spokes else max(1, round(family.length / transverse_size)) for family in families]
     counts = {curve: count for family, count in zip(families, divisions, strict=True) for curve in family.curves}
     logger.debug(
@@ -130,20 +191,42 @@ def _block_mesh(
             f"{count} per {'spoke' if family.spokes else 'arc'} of {family.length:.3g}" for family, count in zip(families, divisions, strict=True)
         ),
     )
-    options: dict[str, float | bool] = {"Mesh.ElementOrder": order, "Mesh.SecondOrderIncomplete": incomplete}
-    with gmsh_options(options):
-        for _, curve in gmsh.model.getEntities(1):
-            gmsh.model.mesh.setTransfiniteCurve(curve, counts.get(curve, along) + 1)
-        for _, face in gmsh.model.getEntities(2):
-            gmsh.model.mesh.setTransfiniteSurface(face)
-            gmsh.model.mesh.setRecombine(2, face)
-        for volume in volumes:
-            gmsh.model.mesh.setTransfiniteVolume(volume)
-        gmsh.model.add_physical_group(3, volumes, name="solid")
-        groups = meniscus_face_groups()
+    for _, curve in gmsh.model.getEntities(1):
+        gmsh.model.mesh.setTransfiniteCurve(curve, counts.get(curve, along) + 1)
+    for _, face in gmsh.model.getEntities(2):
+        gmsh.model.mesh.setTransfiniteSurface(face)
+        gmsh.model.mesh.setRecombine(2, face)
+    for volume in volumes:
+        gmsh.model.mesh.setTransfiniteVolume(volume)
+    gmsh.model.add_physical_group(3, volumes, name="solid")
+    groups = meniscus_face_groups()
 
+    if grading.horn_size is not None:
+        # Linear first: high-order nodes would be placed on the curves before their corner nodes move.
+        gmsh.model.mesh.generate(1)
+        _place_curve_nodes([curve for _, curve in gmsh.model.getEntities(1) if curve not in counts], positions / length)
+    with gmsh_options({"Mesh.ElementOrder": order, "Mesh.SecondOrderIncomplete": incomplete}):
         gmsh.model.mesh.generate(3)
         return gmsh_mesh(3, groups)
+
+
+def _place_curve_nodes(curves: list[int], fractions: np.ndarray) -> None:
+    """Move the inner nodes of meshed curves to fractions of each curve's length, which must be symmetric about 1/2.
+
+    Symmetric fractions need no curve's direction: both run from one cap to the other.
+    """
+    for curve in curves:
+        tags, _, parameters = gmsh.model.mesh.getNodes(1, curve, includeBoundary=False, returnParametricCoord=True)
+        if len(tags) != len(fractions) - 2:
+            raise ValueError(f"Curve {curve} has {len(tags)} inner nodes, expected {len(fractions) - 2}")
+        low, high = gmsh.model.getParametrizationBounds(1, curve)
+        samples = np.linspace(low[0], high[0], _GRADING_SAMPLES)
+        points = np.reshape(gmsh.model.getValue(1, curve, samples.tolist()), (-1, 3))
+        lengths = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))))
+        placed = np.interp(fractions[1:-1] * lengths[-1], lengths, samples)
+        coordinates = np.reshape(gmsh.model.getValue(1, curve, placed.tolist()), (-1, 3))
+        for tag, parameter, point in zip(np.asarray(tags)[np.argsort(parameters)], placed, coordinates, strict=True):
+            gmsh.model.mesh.setNode(int(tag), point.tolist(), [float(parameter)])
 
 
 @dataclass(frozen=True)
@@ -261,14 +344,14 @@ def _distance_to(face: int, point: np.ndarray) -> float:
     return float(np.linalg.norm(closest - point))
 
 
-def _swept_layers(walls: list[_Wall], transverse_size: float, circumferential_size: float, order: int) -> tuple[np.ndarray, np.ndarray]:
+def _swept_layers(walls: list[_Wall], transverse_size: float, grading: _Grading, order: int) -> tuple[np.ndarray, np.ndarray]:
     """Return the swept nodes' positions at every station, (stations, N, 3), and the cross-section's quadrilaterals.
 
     Each station is a ring of about _RING_SAMPLES points around the walls,
     shared among them by length. The stations are evenly spaced in length
-    along the curve through the rings' centroids, about
-    circumferential_size apart, with order - 1 more between each pair for
-    high-order nodes. The largest station's section is meshed with
+    along the curve through the rings' centroids, about the grading's size
+    apart, or graded toward the caps, with order - 1 more between each pair
+    for high-order nodes. The largest end station's section is meshed with
     quadrilaterals of transverse_size, each wall's stretch of its boundary
     a curve of its own, so nodes lie on the corners between walls. Its
     boundary nodes keep their wall and fraction of the way around it at
@@ -292,13 +375,14 @@ def _swept_layers(walls: list[_Wall], transverse_size: float, circumferential_si
 
     centroids = rings_at(samples).mean(axis=1)
     distances = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(centroids, axis=0), axis=1))))
-    elements = max(1, round(distances[-1] / circumferential_size))
-    stations = np.interp(np.linspace(0.0, distances[-1], elements * order + 1), distances, samples)
+    stations = np.interp(grading.positions(float(distances[-1]), order), distances, samples)
+    elements = (len(stations) - 1) // order
     rings = rings_at(stations)
     station_count = len(stations)
 
     perimeters = np.linalg.norm(np.roll(rings, -1, axis=1) - rings, axis=2).sum(axis=1)
-    reference = rings[int(np.argmax(perimeters))]
+    # Among the elements' end stations only, so high-order meshes share the linear mesh's section.
+    reference = rings[order * int(np.argmax(perimeters[::order]))]
     center = reference.mean(axis=0)
     axes = np.linalg.svd(reference - center)[2][:2]
     polygon = (reference - center) @ axes.T

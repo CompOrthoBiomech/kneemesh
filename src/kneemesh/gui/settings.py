@@ -140,6 +140,10 @@ def state_values(kind: Kind, config: BaseConfig | None = None) -> dict[str, Any]
         if section is None:
             section = values[STRUCTURE_SECTIONS[cast(Structure, spec.section)]]
         state[spec.key] = section[spec.name]
+    # Lists of numbers are edited as text, "0.2, 0.3, 0.5", which the models parse back.
+    for spec in all_fields(kind):
+        if isinstance(state[spec.key], list) and spec.widget == "text":
+            state[spec.key] = ", ".join(str(value) for value in state[spec.key])
     return state
 
 
@@ -222,7 +226,7 @@ def _spec(kind: Kind, section: str | None, name: str, field: FieldInfo) -> Field
         widget = "order"
     elif annotation is int or annotation is float:
         widget = "number"
-    elif annotation is str or annotation is Path:
+    elif annotation is str or annotation is Path or _is_number_list(annotation):
         widget = "text"
     else:
         raise TypeError(f"No widget for {name}: {annotation!r}")
@@ -239,6 +243,11 @@ def _spec(kind: Kind, section: str | None, name: str, field: FieldInfo) -> Field
         minimum=minimum,
         maximum=maximum,
     )
+
+
+def _is_number_list(annotation: object) -> bool:
+    """Whether annotation is a list of numbers, edited as comma-separated text."""
+    return get_origin(annotation) is list and get_args(annotation)[0] in (int, float)
 
 
 def _unwrap_optional(annotation: object) -> tuple[object, bool]:

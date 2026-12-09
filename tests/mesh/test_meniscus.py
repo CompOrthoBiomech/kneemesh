@@ -7,7 +7,7 @@ import pytest
 from kneemesh.config import DEFAULT_MENISCUS_ASPECT_WEIGHT
 from kneemesh.disk import write_brep
 from kneemesh.geo.meniscus import contours_to_hex_blocks
-from kneemesh.mesh.meniscus import _mean_value_coordinates, hexahedral_mesh, meniscus_face_groups
+from kneemesh.mesh.meniscus import _mean_value_coordinates, graded_positions, hexahedral_mesh, meniscus_face_groups
 from kneemesh.mesh_optimization import mesh_quality, optimize_hexahedral_mesh
 from kneemesh.tet_meshing import tetrahedral_mesh
 from kneemesh.vol import extract_isocontour, signed_distance_field, smooth_isocontour
@@ -391,3 +391,80 @@ def test_hexahedral_mesh_names_the_horns_and_body(meniscus_hexahedra):
 @pytest.mark.parametrize("solid", ["meniscus_solid", "meniscus_domed_solid"])
 def test_tetrahedral_mesh_names_the_horns_and_body(request, solid):
     check_horns(tetrahedral_mesh(request.getfixturevalue(solid), max_size=2.0, face_groups=meniscus_face_groups))
+
+
+def horn_edge_lengths(mesh):
+    """Return the mean length of the hexahedra's edges leaving each horn's cap, along the meniscus."""
+    corners = mesh.elements[next(iter(mesh.elements))][:, :8]
+    edges = np.concatenate([corners[:, [start, end]] for start, end in HEXAHEDRON_EDGES])
+    lengths = []
+    for name in ("anterior_horn", "posterior_horn"):
+        on_cap = np.isin(edges, mesh.node_sets[name])
+        leaving = edges[on_cap.sum(axis=1) == 1]
+        lengths.append(float(np.linalg.norm(mesh.nodes[leaving[:, 0]] - mesh.nodes[leaving[:, 1]], axis=1).mean()))
+    return lengths
+
+
+HEXAHEDRON_EDGES = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)]
+
+
+def test_graded_positions_are_uniform_without_an_end_size():
+    np.testing.assert_allclose(graded_positions(10.0, 2.0), np.linspace(0.0, 10.0, 6))
+    np.testing.assert_allclose(graded_positions(10.0, 2.0, order=2), np.linspace(0.0, 10.0, 11))
+    np.testing.assert_allclose(graded_positions(10.0, 2.0, 2.0), np.linspace(0.0, 10.0, 6))
+
+
+@pytest.mark.parametrize("end_size", [0.5, 4.0])
+def test_graded_positions_grade_symmetrically_toward_both_ends(end_size):
+    positions = graded_positions(60.0, 2.0, end_size, 0.25)
+    edges = np.diff(positions)
+
+    assert positions[0] == 0.0
+    assert positions[-1] == pytest.approx(60.0)
+    np.testing.assert_allclose(edges, edges[::-1], rtol=1e-6)
+    assert edges[0] == pytest.approx(end_size, rel=0.15)
+    assert edges[len(edges) // 2] == pytest.approx(2.0, rel=0.05)
+    # Neighbors differ by about the gradient times their length, never abruptly.
+    assert np.abs(np.diff(edges) / edges[:-1]).max() < 0.3
+
+
+def test_graded_positions_place_middle_nodes_midway_through_their_elements():
+    linear = graded_positions(30.0, 2.0, 0.5, 0.25)
+    quadratic = graded_positions(30.0, 2.0, 0.5, 0.25, order=2)
+
+    np.testing.assert_allclose(quadratic[::2], linear)
+    assert np.all(np.diff(quadratic) > 0)
+
+
+@pytest.mark.parametrize("solid", ["meniscus_hex_blocks", "meniscus_solid"])
+def test_hexahedral_mesh_grades_toward_the_horns(request, solid):
+    brep = request.getfixturevalue(solid)
+    uniform = hexahedral_mesh(brep, transverse_size=1.8, circumferential_size=2.5)
+    graded = hexahedral_mesh(brep, transverse_size=1.8, circumferential_size=2.5, horn_size=1.0, horn_gradient=0.25)
+
+    for length in horn_edge_lengths(graded):
+        assert length == pytest.approx(1.0, rel=0.2)
+    for length in horn_edge_lengths(uniform):
+        assert length == pytest.approx(2.5, rel=0.15)
+    assert len(graded.elements["Hexahedron 8"]) > len(uniform.elements["Hexahedron 8"])
+    assert scaled_corner_jacobians(graded, "Hexahedron 8").min() > 0
+    check_horns(graded)
+
+
+@pytest.mark.parametrize("solid", ["meniscus_hex_blocks", "meniscus_solid"])
+def test_hexahedral_mesh_grades_second_order_elements(request, solid):
+    brep = request.getfixturevalue(solid)
+    linear = hexahedral_mesh(brep, transverse_size=3.6, circumferential_size=7.5, horn_size=2.0)
+    mesh = hexahedral_mesh(brep, transverse_size=3.6, circumferential_size=7.5, element_order=2, horn_size=2.0)
+
+    assert mesh.elements["Hexahedron 27"].shape == (len(linear.elements["Hexahedron 8"]), 27)
+    assert np.isin(np.round(mesh.nodes[mesh.elements["Hexahedron 27"][:, :8]], 9).reshape(-1, 3), np.round(linear.nodes, 9)).all()
+    # Swept hexahedra can start inverted, for optimization to untangle; transfinite blocks start valid.
+    if solid == "meniscus_hex_blocks":
+        assert mesh_quality(mesh).inverted == 0
+
+
+@pytest.mark.parametrize(("arguments", "message"), [({"horn_size": 0.0}, "horn_size"), ({"horn_size": 1.0, "horn_gradient": 0.0}, "horn_gradient")])
+def test_hexahedral_mesh_rejects_invalid_grading(meniscus_hex_blocks, arguments, message):
+    with pytest.raises(ValueError, match=message):
+        hexahedral_mesh(meniscus_hex_blocks, **arguments)

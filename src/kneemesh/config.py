@@ -25,7 +25,8 @@ from kneemesh.mesh.bone import (
     DEFAULT_CORTICAL_DISTANCE,
     DEFAULT_CORTICAL_ELEMENT_SIZE,
 )
-from kneemesh.mesh.sheet import QuadAlgorithm
+from kneemesh.mesh.meniscus import DEFAULT_HORN_GRADIENT
+from kneemesh.mesh.sheet import DEFAULT_PERIMETER_GRADIENT, QuadAlgorithm
 from kneemesh.mesh_optimization import (
     DEFAULT_FEATURE_ANGLE,
     DEFAULT_LAPLACIAN_ITERATIONS,
@@ -62,6 +63,17 @@ def _json_from_text(value: Any) -> Any:
     """Parse JSON text, so command-line overrides can give mappings such as '{"tibia": 1}', and read "none" as None."""
     value = _none_from_text(value)
     return json.loads(value) if isinstance(value, str) else value
+
+
+def _numbers_from_text(value: Any) -> Any:
+    """Parse a list of numbers from JSON text such as "[0.2, 0.3, 0.5]" or comma-separated text, and read "none" or "" as None."""
+    value = _none_from_text(value)
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if not text:
+        return None
+    return json.loads(text) if text.startswith("[") else [item.strip() for item in text.split(",")]
 
 
 Structure = Literal[
@@ -134,6 +146,7 @@ BoneElementType = Literal["tri3", "tri6", "quad4", "quad8", "quad9", "tet4", "te
 OptionalFloat = Annotated[float | None, BeforeValidator(_none_from_text)]
 OptionalInt = Annotated[int | None, BeforeValidator(_none_from_text)]
 OptionalPath = Annotated[Path | None, BeforeValidator(_none_from_text)]
+OptionalFloatList = Annotated[list[float] | None, BeforeValidator(_numbers_from_text)]
 LabelValues = Annotated[dict[Structure, int] | None, BeforeValidator(_json_from_text)]
 StructurePaths = Annotated[dict[Structure, Path] | None, BeforeValidator(_json_from_text)]
 StructureList = Annotated[list[Structure], BeforeValidator(_json_from_text)]
@@ -562,6 +575,18 @@ class MeniscusMesh(StructureMesh):
         description="Butterfly blocks only: hexahedra along each spoke, from the boundary to the inner block, or None to size them "
         + "by the spokes' length over transverse_size. The inner block's divisions always equal those of the boundary arcs facing it",
     )
+    horn_size: OptionalFloat = Field(
+        default=None,
+        gt=0,
+        description="Hexahedra only: target edge length along the meniscus at the horns' caps, in physical units, changing by "
+        + "horn_gradient per unit of length from the nearer cap to circumferential_size. None keeps circumferential_size throughout",
+    )
+    horn_gradient: float = Field(
+        default=DEFAULT_HORN_GRADIENT,
+        gt=0,
+        description="Change of the hexahedra's edge length along the meniscus per unit of length from a horn's cap, from horn_size "
+        + "to circumferential_size; smaller makes a smoother transition over a longer stretch",
+    )
     optimize: bool = Field(
         default=True,
         description="Move hexahedral mesh nodes to raise the elements' scaled Jacobians after meshing; ignored for tetrahedra. "
@@ -601,6 +626,27 @@ class CartilageMesh(StructureMesh):
         default=DEFAULT_CARTILAGE_ELEMENT_SIZE, gt=0, description="Target size of the hexahedra along the sheet, in physical units"
     )
     elements_through: int = Field(default=3, ge=1, description="Hexahedra through the thickness")
+    layer_fractions: OptionalFloatList = Field(
+        default=None,
+        description="Relative thicknesses of the hexahedra's layers through the cartilage, from the articular side to the bone "
+        + "side, one per elements_through, scaled to sum to 1: [0.2, 0.3, 0.5] makes the articular layer thinnest. "
+        + "None divides the thickness evenly",
+    )
+    perimeter_size: OptionalFloat = Field(
+        default=None,
+        gt=0,
+        description="Hexahedra only: target edge length at the sheet's perimeter, in physical units, changing by perimeter_gradient "
+        + "per unit of distance from it to element_size, to resolve the sharp edge where the articular side meets the wall. "
+        + "frontal_delaunay grades the quadrilaterals' size in every direction. quasi_structured keeps its layout and its size "
+        + "along the perimeter, and grades only the rows across it, on the articular side; a perimeter with a concave corner "
+        + "falls back to a size field, with a warning. None keeps element_size throughout",
+    )
+    perimeter_gradient: float = Field(
+        default=DEFAULT_PERIMETER_GRADIENT,
+        gt=0,
+        description="Change of the hexahedra's edge length along the sheet per unit of distance from its perimeter, from "
+        + "perimeter_size to element_size; smaller makes a smoother transition over a wider band",
+    )
     quad_algorithm: QuadAlgorithm = Field(
         default="quasi_structured",
         description="gmsh algorithm for the quadrilaterals on the sheet's side: quasi_structured aligns them with a cross field, "
@@ -620,6 +666,15 @@ class CartilageMesh(StructureMesh):
         description="Weight of the elements' squared Frobenius aspect ratios against 1 / scaled Jacobian when optimizing. "
         + "0 optimizes the scaled Jacobian alone, which can stretch elements",
     )
+
+    @model_validator(mode="after")
+    def _check_layer_fractions(self) -> Self:
+        if self.layer_fractions is not None:
+            if len(self.layer_fractions) != self.elements_through:
+                raise ValueError(f"layer_fractions needs {self.elements_through} values, one per elements_through, got {len(self.layer_fractions)}")
+            if not all(fraction > 0 for fraction in self.layer_fractions):
+                raise ValueError(f"layer_fractions must be positive, got {self.layer_fractions}")
+        return self
 
 
 class FemoralCartilageMesh(CartilageMesh):

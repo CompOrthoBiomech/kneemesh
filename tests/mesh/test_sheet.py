@@ -7,6 +7,7 @@ from kneemesh.geo.sheet import fit_sheet, sheet_to_brep
 from kneemesh.mesh.sheet import (
     _base_complex,
     hexahedral_mesh,
+    layer_positions,
     sheet_face_groups,
     sheet_partition_brep,
 )
@@ -142,6 +143,10 @@ def test_hexahedral_mesh_needs_a_sheet(meniscus_solid):
         ({"elements_through": 0}, "at least 1"),
         ({"element_order": 0}, "element_order"),
         ({"element_order": 3}, "linear or quadratic"),
+        ({"layer_fractions": [1, 1]}, "layer_fractions"),
+        ({"layer_fractions": [1, 0, 1]}, "layer_fractions"),
+        ({"perimeter_size": 0.0}, "perimeter_size"),
+        ({"perimeter_size": 1.0, "perimeter_gradient": 0.0}, "perimeter_gradient"),
     ],
 )
 def test_hexahedral_mesh_rejects_invalid_arguments(cartilage_hex_solid, arguments, message):
@@ -265,3 +270,112 @@ def test_femoral_hexahedral_mesh_names_the_sides(femoral_hexahedra):
 @pytest.mark.parametrize(("solid", "distance"), [("cartilage_solid", above_tibia), ("femoral_solid", above_femur)])
 def test_tetrahedral_mesh_names_the_sides(request, solid, distance):
     check_sides(tetrahedral_mesh(request.getfixturevalue(solid), face_groups=sheet_face_groups), distance)
+
+
+def test_layer_positions_divide_columns_evenly_or_by_fractions():
+    np.testing.assert_allclose(layer_positions(3, 1), [0.0, 1 / 3, 2 / 3, 1.0])
+    np.testing.assert_allclose(layer_positions(3, 1, [1, 2, 1]), [0.0, 0.25, 0.75, 1.0])
+    np.testing.assert_allclose(layer_positions(2, 2, [0.2, 0.6]), [0.0, 0.125, 0.25, 0.625, 1.0])
+    for fractions in ([1, 2], [1, 0, 1], [1, -1, 1]):
+        with pytest.raises(ValueError, match="layer_fractions"):
+            layer_positions(3, 1, fractions)
+
+
+def layer_thicknesses(mesh, through):
+    """Return each column's layer thicknesses as fractions of its length, from the articular side, (columns, through)."""
+    # stack_layers keeps every node, layer by layer, from the meshed side or reversed.
+    layers = mesh.nodes.reshape(through + 1, -1, 3)
+    if np.isin(np.arange(layers.shape[1]), mesh.node_sets["articular_side"]).sum() == 0:
+        layers = layers[::-1]
+    gaps = np.linalg.norm(np.diff(layers, axis=0), axis=2).T
+    return gaps / gaps.sum(axis=1, keepdims=True)
+
+
+@pytest.mark.parametrize("fractions", [[1, 2, 3], [3, 1, 1]])
+def test_hexahedral_mesh_divides_the_thickness_by_layer_fractions(cartilage_hex_solid, cartilage_hexahedra, fractions):
+    mesh = hexahedral_mesh(cartilage_hex_solid, 2.0, layer_fractions=fractions)
+
+    expected = np.array(fractions) / sum(fractions)
+    np.testing.assert_allclose(layer_thicknesses(mesh, 3), np.broadcast_to(expected, (len(mesh.nodes) // 4, 3)), atol=1e-6)
+    np.testing.assert_allclose(layer_thicknesses(cartilage_hexahedra, 3), 1 / 3, atol=1e-6)
+    assert hexahedron_count(mesh) == hexahedron_count(cartilage_hexahedra)
+    assert scaled_jacobians(mesh).min() > 0.2
+    assert max_bend(mesh) < 1e-9
+
+
+def test_hexahedral_mesh_of_second_order_divides_the_thickness_by_layer_fractions(cartilage_hex_solid):
+    mesh = hexahedral_mesh(cartilage_hex_solid, 3.0, elements_through=2, element_order=2, layer_fractions=[1, 3])
+
+    np.testing.assert_allclose(layer_thicknesses(mesh, 4)[:, :2], 0.125, atol=1e-6)
+    assert scaled_jacobians(mesh).min() > 0
+
+
+def rim_distances_and_sizes(mesh):
+    """Return each articular face's distance from the rim, whether it touches the rim, and its mean edge length."""
+    faces = mesh.faces["Quadrilateral 4"][mesh.element_sets["articular_side"] - sum(len(rows) for rows in mesh.elements.values())]
+    corners = mesh.nodes[faces]
+    sizes = np.linalg.norm(corners - np.roll(corners, -1, axis=1), axis=2).mean(axis=1)
+    rim = mesh.nodes[np.unique(mesh.straight_lines)]
+    distances = np.linalg.norm(corners.mean(axis=1)[:, np.newaxis] - rim[np.newaxis], axis=2).min(axis=1)
+    return distances, np.isin(faces, mesh.straight_lines).any(axis=1), sizes
+
+
+def rim_row_sizes(mesh):
+    """Return the lengths of the articular faces' edges at the rim: across it, from a rim node inward, and along it."""
+    faces = mesh.faces["Quadrilateral 4"][mesh.element_sets["articular_side"] - sum(len(rows) for rows in mesh.elements.values())][:, :4]
+    edges = np.stack([faces, np.roll(faces, -1, axis=1)], axis=-1).reshape(-1, 2)
+    on_rim = np.isin(edges, mesh.straight_lines).sum(axis=1)
+    lengths = np.linalg.norm(mesh.nodes[edges[:, 0]] - mesh.nodes[edges[:, 1]], axis=1)
+    return lengths[on_rim == 1], lengths[on_rim == 2]
+
+
+def irregular_nodes(mesh):
+    """Count the articular side's irregular nodes: interior ones of other than four faces, rim ones of other than two."""
+    faces = mesh.faces["Quadrilateral 4"][mesh.element_sets["articular_side"] - sum(len(rows) for rows in mesh.elements.values())][:, :4]
+    nodes, valences = np.unique(faces, return_counts=True)
+    on_rim = np.isin(nodes, mesh.straight_lines)
+    return int(np.sum(on_rim & (valences != 2)) + np.sum(~on_rim & (valences != 4)))
+
+
+def test_hexahedral_mesh_grades_frontal_delaunay_toward_the_perimeter(cartilage_hex_solid):
+    uniform = hexahedral_mesh(cartilage_hex_solid, 2.0, quad_algorithm="frontal_delaunay")
+    mesh = hexahedral_mesh(cartilage_hex_solid, 2.0, quad_algorithm="frontal_delaunay", perimeter_size=0.75, perimeter_gradient=0.25)
+    distances, on_rim, sizes = rim_distances_and_sizes(mesh)
+    _, uniform_on_rim, uniform_sizes = rim_distances_and_sizes(uniform)
+
+    assert sizes[on_rim].mean() == pytest.approx(0.75, rel=0.25)
+    assert sizes[on_rim].mean() < 0.6 * uniform_sizes[uniform_on_rim].mean()
+    assert sizes[distances > 5.0].mean() > 1.4
+    assert scaled_jacobians(mesh).min() > 0.2
+    assert max_bend(mesh) < 1e-9
+
+
+# Quasi-structured quadrilaterals keep their layout and their size along the rim, and are graded across it only.
+def test_hexahedral_mesh_grades_quasi_structured_rows_across_the_perimeter(cartilage_hex_solid):
+    uniform = hexahedral_mesh(cartilage_hex_solid, 2.0)
+    mesh = hexahedral_mesh(cartilage_hex_solid, 2.0, perimeter_size=0.75, perimeter_gradient=0.25)
+    across, along = rim_row_sizes(mesh)
+    uniform_across, uniform_along = rim_row_sizes(uniform)
+
+    assert np.quantile(across, 0.75) <= 0.75 * 1.15
+    assert across.mean() < 0.6 * uniform_across.mean()
+    np.testing.assert_allclose(np.sort(along), np.sort(uniform_along), rtol=1e-6)
+    assert irregular_nodes(mesh) == irregular_nodes(uniform)
+    assert hexahedron_count(mesh) > hexahedron_count(uniform)
+    assert scaled_jacobians(mesh).min() > 0.2
+    assert max_bend(mesh) < 1e-9
+
+
+def test_hexahedral_mesh_grades_quasi_structured_rows_of_second_order(cartilage_hex_solid):
+    linear = hexahedral_mesh(cartilage_hex_solid, 3.0, elements_through=1, perimeter_size=1.0)
+    mesh = hexahedral_mesh(cartilage_hex_solid, 3.0, elements_through=1, element_order=2, perimeter_size=1.0)
+
+    assert len(mesh.elements["Hexahedron 27"]) == len(linear.elements["Hexahedron 8"])
+    assert scaled_jacobians(mesh).min() > 0
+
+
+def test_hexahedral_mesh_grades_the_partition_alike(cartilage_hex_solid):
+    blocks = block_sides(sheet_partition_brep(cartilage_hex_solid, 2.0, perimeter_size=1.0))
+
+    assert blocks
+    assert all(len(block) == 6 and all(sides == 4 for sides in block) for block in blocks)

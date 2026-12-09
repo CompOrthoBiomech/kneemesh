@@ -417,6 +417,10 @@ def _meniscus_mesh(path: Path, mesh_config: BrepMesh, structure: Structure) -> M
     config = mesh_config.section(structure, MeniscusMesh)
     logger.info("Meshing with {} elements", mesh_config.element_type)
     if mesh_config.element_shape == "hexahedral":
+        if config.horn_size is not None:
+            logger.info(
+                "Grading the hexahedra along the meniscus from size {} at the horns by {} per unit of length", config.horn_size, config.horn_gradient
+            )
         mesh = meniscus_mesh.hexahedral_mesh(
             brep,
             config.transverse_size,
@@ -424,6 +428,8 @@ def _meniscus_mesh(path: Path, mesh_config: BrepMesh, structure: Structure) -> M
             mesh_config.element_order,
             mesh_config.second_order_incomplete,
             config.radial_divisions,
+            config.horn_size,
+            config.horn_gradient,
         )
         if config.optimize:
             return _optimize(mesh, config)
@@ -458,6 +464,12 @@ def _sheet_hexahedra(brep: BRep, config: CartilageMesh, mesh_config: BrepMesh, s
         config.element_size,
         config.elements_through,
     )
+    if config.layer_fractions is not None:
+        logger.info("Layers through the thickness from the articular side in proportions {}", config.layer_fractions)
+    if config.perimeter_size is not None:
+        logger.info(
+            "Grading the quadrilaterals from size {} at the perimeter by {} per unit of distance", config.perimeter_size, config.perimeter_gradient
+        )
     mesh = sheet_mesh.hexahedral_mesh(
         brep,
         config.element_size,
@@ -465,12 +477,18 @@ def _sheet_hexahedra(brep: BRep, config: CartilageMesh, mesh_config: BrepMesh, s
         mesh_config.element_order,
         mesh_config.second_order_incomplete,
         config.quad_algorithm,
+        config.layer_fractions,
+        config.perimeter_size,
+        config.perimeter_gradient,
     )
     if config.save_partition:
         path = mesh_config.partition_path(structure)
         logger.info("Building the partition of the sheet into blocks")
         path.parent.mkdir(parents=True, exist_ok=True)
-        write_brep(sheet_mesh.sheet_partition_brep(brep, config.element_size, config.quad_algorithm), path)
+        partition = sheet_mesh.sheet_partition_brep(
+            brep, config.element_size, config.quad_algorithm, config.perimeter_size, config.perimeter_gradient
+        )
+        write_brep(partition, path)
         logger.info("Wrote {}", path)
     return _optimize(mesh, config) if config.optimize else mesh
 

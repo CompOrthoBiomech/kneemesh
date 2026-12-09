@@ -469,3 +469,31 @@ def test_overclosure_priority_names_every_structure_with_cartilage_first(priorit
 def test_overclosure_rejects_negative_clearance():
     with pytest.raises(pydantic.ValidationError):
         OverclosureBrep.model_validate({"clearance": -0.1})
+
+
+def test_cartilage_hexahedra_grading_settings():
+    config = CartilageMesh()
+    assert (config.layer_fractions, config.perimeter_size, config.perimeter_gradient) == (None, None, 0.25)
+    for text in ("0.2, 0.3, 0.5", "[0.2, 0.3, 0.5]"):
+        assert CartilageMesh.model_validate({"layer_fractions": text}).layer_fractions == [0.2, 0.3, 0.5]
+    for empty in ("none", "", None):
+        assert CartilageMesh.model_validate({"layer_fractions": empty}).layer_fractions is None
+    assert FemoralCartilageMesh(elements_through=2, layer_fractions=[1.0, 2.0]).layer_fractions == [1.0, 2.0]
+    with pytest.raises(pydantic.ValidationError, match="needs 3 values"):
+        CartilageMesh(layer_fractions=[1.0, 2.0])
+    with pytest.raises(pydantic.ValidationError, match="positive"):
+        CartilageMesh(layer_fractions=[1.0, 0.0, 2.0])
+    assert CartilageMesh.model_validate({"perimeter_size": "0.5"}).perimeter_size == 0.5
+    for invalid in ({"perimeter_size": 0.0}, {"perimeter_gradient": 0.0}):
+        with pytest.raises(pydantic.ValidationError):
+            CartilageMesh.model_validate(invalid)
+
+
+def test_meniscus_hexahedra_grading_settings():
+    config = MeniscusMesh()
+    assert (config.horn_size, config.horn_gradient) == (None, 0.25)
+    assert MeniscusMesh.model_validate({"horn_size": "1"}).horn_size == 1.0
+    assert MeniscusMesh.model_validate({"horn_size": "none"}).horn_size is None
+    for invalid in ({"horn_size": 0.0}, {"horn_gradient": 0.0}):
+        with pytest.raises(pydantic.ValidationError):
+            MeniscusMesh.model_validate(invalid)
