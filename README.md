@@ -61,6 +61,10 @@ Each run saves the configuration it used, so it can be repeated with `--config`.
 
 Add `--meniscus.hex-design butterfly --meniscus.points-per-slice 10` for the meniscus's structured butterfly blocks. For the cartilage, `--cartilage.hex-blocks true` builds the B-rep with the defaults that suit hexahedra; any cartilage B-rep can be meshed with either element shape.
 
+## Tutorials
+
+Interactive notebooks in `notebooks/` explain the meshing strategies on simplified structures, with sliders bound to real settings and 3D views of every stage. Open them in Google Colab: [1. Meshing basics](https://colab.research.google.com/github/CompOrthoBiomech/kneemesh/blob/master/notebooks/01_meshing_basics.ipynb), [2. Meniscus strategies](https://colab.research.google.com/github/CompOrthoBiomech/kneemesh/blob/master/notebooks/02_meniscus_strategies.ipynb), [3. Cartilage sheets](https://colab.research.google.com/github/CompOrthoBiomech/kneemesh/blob/master/notebooks/03_cartilage_sheets.ipynb), [4. The pipeline end to end](https://colab.research.google.com/github/CompOrthoBiomech/kneemesh/blob/master/notebooks/04_pipeline.ipynb). Locally, install kneemesh with the `tutorials` extra (`uv sync` from a checkout).
+
 ## GUI
 
 `kneemesh-gui` runs every stage interactively in a browser: import labels, configure, build, and mesh each structure, view the results, and import or export the pipelines' JSON configurations. It needs the `gui` extra:

@@ -31,6 +31,10 @@ gui = [
     "trame-vtk>=2.11.17",
     "trame-vuetify>=3.3.0",
 ]
+tutorials = [
+    "ipywidgets>=8.1.9",
+    "plotly>=7.2.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.8.13,<0.9.0"]
@@ -38,7 +42,10 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "kneemesh[gui]",
+    "ipykernel>=7.4.0",
+    "kneemesh[gui,tutorials]",
+    "nbclient>=0.11.0",
+    "nbformat>=5.11.1",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.5",

@@ -1,12 +1,11 @@
-import math
 from pathlib import Path
 
-import numpy as np
 import pytest
 import SimpleITK as sitk
 from scipy.interpolate import BSpline
 from vtkmodules.vtkCommonDataModel import vtkPolyData
 
+from kneemesh import synthetic
 from kneemesh.brep import BRep, contours_to_polydata
 from kneemesh.cartilage import CartilageSides, classify_sides
 from kneemesh.config import DEFAULT_CARTILAGE_ELEMENT_SIZE
@@ -26,57 +25,11 @@ from kneemesh.segmentation import Segmentation, assemble_label_maps
 from kneemesh.tet_meshing import Mesh, tetrahedral_mesh
 from kneemesh.vol import ContourSlice, extract_isocontour, signed_distance_field, smooth_isocontour
 
-INNER_RADIUS = 10.0
-OUTER_RADIUS = 20.0
-HEIGHT = 8.0
-SWEEP_DEGREES = 270.0
-
-BONE_RADIUS = 40.0
-CARTILAGE_THICKNESS = 3.0
-CARTILAGE_SEMI_AXES = (15.0, 10.0)
-THIN_CENTER = (-6.0, 0.0)
-DEFECT_CENTER = (6.0, 0.0)
-DEFECT_RADIUS = 2.5
-
-SHAFT_RADIUS = 6.0
-SHAFT_LENGTH = 25.0
-CAVITY_RADIUS = 2.0
-
-FEMUR_RADIUS = 20.0
-FEMORAL_THICKNESS = 2.0
-TROCHLEA_DEGREES = 68.0
-CONDYLE_DEGREES = 136.0
-NOTCH_HALF_WIDTH = 6.0
-FEMORAL_HALF_WIDTH = 18.0
-
 
 @pytest.fixture(scope="session")
 def meniscus_label() -> sitk.Image:
-    """Approximate knee meniscus as a sitkUInt8 LabelMap with label 1.
-
-    A triangular (r, z) cross section, with vertices (INNER_RADIUS, -HEIGHT / 2),
-    (OUTER_RADIUS, -HEIGHT / 2), and (OUTER_RADIUS, HEIGHT / 2), swept
-    SWEEP_DEGREES about the z axis through the image center. The sweep is
-    centered on +x, leaving the gap facing -x. Physical units are mm.
-    """
-    source = sitk.PhysicalPointImageSource()
-    source.SetOutputPixelType(sitk.sitkVectorFloat64)
-    source.SetSize((101, 101, 17))
-    source.SetSpacing((0.5, 0.5, 1.0))
-    source.SetOrigin((-25.0, -25.0, -8.0))
-    points = source.Execute()
-
-    x = sitk.VectorIndexSelectionCast(points, 0)
-    y = sitk.VectorIndexSelectionCast(points, 1)
-    z = sitk.VectorIndexSelectionCast(points, 2)
-
-    radius = sitk.Sqrt(x * x + y * y)
-    angle = sitk.Abs(sitk.Atan2(y, x))
-    height_above_base = z + HEIGHT / 2
-    rim_fraction = (radius - INNER_RADIUS) / (OUTER_RADIUS - INNER_RADIUS)
-
-    cross_section = (radius <= OUTER_RADIUS) & (height_above_base >= 0.0) & (height_above_base <= HEIGHT * rim_fraction)
-    return cross_section & (angle <= math.radians(SWEEP_DEGREES / 2))
+    """Approximate knee meniscus as a sitkUInt8 LabelMap with label 1; see kneemesh.synthetic.meniscus_label."""
+    return synthetic.meniscus_label()
 
 
 @pytest.fixture(scope="session")
@@ -181,34 +134,6 @@ def real_medial_label() -> sitk.Image:
     return read_label_map(Path(__file__).parent / "dat" / "medial_meniscus.nii")
 
 
-def _cartilage_on_bone(defect: bool) -> Segmentation:
-    """A synthetic tibial cartilage cap (label 2) on a spherical bone (label 1), physical units mm.
-
-    The bone is a sphere of radius BONE_RADIUS whose top touches z = 0. The
-    cartilage lies on it, over an ellipse with CARTILAGE_SEMI_AXES in x and
-    y, with a thickness of CARTILAGE_THICKNESS at its center tapering to 0 at
-    its rim like an ellipsoid's. A Gaussian dip of sigma 2.5 mm around
-    THIN_CENTER thins it to 15% there, and with defect a cylinder of DEFECT_RADIUS around
-    DEFECT_CENTER has no cartilage at all.
-    """
-    spacing, origin, size = 0.5, (-18.75, -13.75, -6.0), (76, 56, 22)
-    z, y, x = (
-        origin[axis] + spacing * np.arange(size[axis])[shape]
-        for axis, shape in ((2, np.s_[:, None, None]), (1, np.s_[None, :, None]), (0, np.s_[None, None, :]))
-    )
-    radius = np.sqrt(x**2 + y**2 + (z + BONE_RADIUS) ** 2)
-    semi_x, semi_y = CARTILAGE_SEMI_AXES
-    taper = np.sqrt(np.clip(1 - (x / semi_x) ** 2 - (y / semi_y) ** 2, 0, None))
-    dip = 1 - 0.85 * np.exp(-((x - THIN_CENTER[0]) ** 2 + (y - THIN_CENTER[1]) ** 2) / (2 * 2.5**2))
-    cartilage = (radius >= BONE_RADIUS) & (radius <= BONE_RADIUS + CARTILAGE_THICKNESS * taper * dip)
-    if defect:
-        cartilage &= (x - DEFECT_CENTER[0]) ** 2 + (y - DEFECT_CENTER[1]) ** 2 > DEFECT_RADIUS**2
-    image = sitk.GetImageFromArray(np.where(cartilage, 2, np.where(radius < BONE_RADIUS, 1, 0)).astype(np.uint8))
-    image.SetSpacing((spacing,) * 3)
-    image.SetOrigin(origin)
-    return Segmentation(image, {"tibia": 1, "lateral_tibial_cartilage": 2})
-
-
 def _sides(segmentation: Segmentation) -> CartilageSides:
     surface = smooth_isocontour(extract_isocontour(signed_distance_field(segmentation.image, 2)))
     return classify_sides(surface, signed_distance_field(segmentation.image, 1))
@@ -216,14 +141,14 @@ def _sides(segmentation: Segmentation) -> CartilageSides:
 
 @pytest.fixture(scope="session")
 def cartilage_segmentation() -> Segmentation:
-    """A synthetic tibial cartilage on its bone, with a thin dip; see _cartilage_on_bone."""
-    return _cartilage_on_bone(defect=False)
+    """A synthetic tibial cartilage on its bone, with a thin dip; see kneemesh.synthetic.tibial_cartilage."""
+    return synthetic.tibial_cartilage()
 
 
 @pytest.fixture(scope="session")
 def cartilage_defect_segmentation() -> Segmentation:
     """cartilage_segmentation with a full-thickness defect."""
-    return _cartilage_on_bone(defect=True)
+    return synthetic.tibial_cartilage(defect=True)
 
 
 @pytest.fixture(scope="session")
@@ -279,39 +204,10 @@ def real_cartilage_hex_solids(real_cartilage: dict[str, CartilageSides]) -> dict
     return {structure: sheet_to_brep(fit_sheet(sides)) for structure, sides in real_cartilage.items()}
 
 
-def _femoral_on_bone() -> Segmentation:
-    """A synthetic femoral cartilage (label 2) on a cylindrical femur (label 1), physical units mm.
-
-    The femur is a cylinder of radius FEMUR_RADIUS along x. The cartilage is
-    a shell FEMORAL_THICKNESS thick on it: a trochlea over TROCHLEA_DEGREES
-    from the +y axis toward +z across |x| <= FEMORAL_HALF_WIDTH, continued
-    by two condyles over a further CONDYLE_DEGREES where NOTCH_HALF_WIDTH <=
-    |x| <= FEMORAL_HALF_WIDTH, so unrolled it is a U around the notch.
-    """
-    spacing, origin, size = 0.5, (-22.0, -24.0, -24.0), (89, 97, 97)
-    z, y, x = (
-        origin[axis] + spacing * np.arange(size[axis])[shape]
-        for axis, shape in ((2, np.s_[:, None, None]), (1, np.s_[None, :, None]), (0, np.s_[None, None, :]))
-    )
-    radius = np.sqrt(y**2 + z**2)
-    angle = np.degrees(np.arctan2(z, y)) % 360
-    across = np.abs(x)
-    trochlea = (angle <= TROCHLEA_DEGREES) & (across <= FEMORAL_HALF_WIDTH)
-    condyles = (
-        (angle > TROCHLEA_DEGREES) & (angle <= TROCHLEA_DEGREES + CONDYLE_DEGREES) & (across >= NOTCH_HALF_WIDTH) & (across <= FEMORAL_HALF_WIDTH)
-    )
-    cartilage = (radius >= FEMUR_RADIUS) & (radius <= FEMUR_RADIUS + FEMORAL_THICKNESS) & (trochlea | condyles)
-    bone = (radius < FEMUR_RADIUS) & (across <= FEMORAL_HALF_WIDTH + 4.0)
-    image = sitk.GetImageFromArray(np.where(cartilage, 2, np.where(bone, 1, 0)).astype(np.uint8))
-    image.SetSpacing((spacing,) * 3)
-    image.SetOrigin(origin)
-    return Segmentation(image, {"femur": 1, "femoral_cartilage": 2})
-
-
 @pytest.fixture(scope="session")
 def femoral_segmentation() -> Segmentation:
-    """A synthetic femoral cartilage on its femur; see femoral_on_bone."""
-    return _femoral_on_bone()
+    """A synthetic femoral cartilage on its femur; see kneemesh.synthetic.femoral_cartilage."""
+    return synthetic.femoral_cartilage()
 
 
 @pytest.fixture(scope="session")
@@ -374,24 +270,8 @@ def bone_surface_of(label_map: sitk.Image, label: int = 1, shaft_cut_fraction: f
 
 @pytest.fixture(scope="session")
 def bone_label() -> sitk.Image:
-    """A synthetic bone (label 1), physical units mm: a shaft of radius SHAFT_RADIUS along x, cut off by the image at x = 0.
-
-    The shaft runs SHAFT_LENGTH from the image's edge to a hemispherical end,
-    and holds a spherical cavity of radius CAVITY_RADIUS at its middle.
-    """
-    spacing, origin, size = 0.5, (0.25, -8.75, -8.75), (66, 36, 36)
-    z, y, x = (
-        origin[axis] + spacing * np.arange(size[axis])[shape]
-        for axis, shape in ((2, np.s_[:, None, None]), (1, np.s_[None, :, None]), (0, np.s_[None, None, :]))
-    )
-    radial = y**2 + z**2
-    shaft = (radial <= SHAFT_RADIUS**2) & (x <= SHAFT_LENGTH)
-    end = radial + (x - SHAFT_LENGTH) ** 2 <= SHAFT_RADIUS**2
-    cavity = radial + (x - SHAFT_LENGTH / 2) ** 2 <= CAVITY_RADIUS**2
-    image = sitk.GetImageFromArray(((shaft | end) & ~cavity).astype(np.uint8))
-    image.SetSpacing((spacing,) * 3)
-    image.SetOrigin(origin)
-    return image
+    """A synthetic bone (label 1) cut off by the image; see kneemesh.synthetic.bone_label."""
+    return synthetic.bone_label()
 
 
 @pytest.fixture(scope="session")

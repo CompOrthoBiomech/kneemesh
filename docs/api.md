@@ -56,6 +56,16 @@ Modules at the package root apply to every structure. The `geo` and `mesh` subpa
 .. automodule:: kneemesh.mesh.bone
 ```
 
+## Tutorials
+
+The `tutorial` module needs the `tutorials` extra.
+
+```{eval-rst}
+.. automodule:: kneemesh.synthetic
+
+.. automodule:: kneemesh.tutorial
+```
+
 ## GUI
 
 The `gui` subpackage needs the `gui` extra.
