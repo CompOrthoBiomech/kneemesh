@@ -8,7 +8,7 @@ Generate B-rep geometry of knee structures from a segmentation LabelMap, and mes
 
 - **B-rep from segmentation labels.** Reads a LabelMap (`.nii`, `.nrrd`, or `.mhd`), fits a centerline through the labeled meniscus, slices its smoothed surface into cross-section contours, and lofts them into a solid B-spline B-rep (`.brep`) with planar or smooth end caps.
 - **Tetrahedral meshing** with linear 4-node or quadratic 10-node tetrahedra.
-- **Hexahedral meshing** with 8-node, 20-node, or 27-node hexahedra. By default the largest cross-section is meshed with unstructured quadrilaterals about `--meniscus.transverse-size` across and swept along the meniscus in layers about `--meniscus.circumferential-size` apart; `--meniscus.hex-design butterfly` instead splits the solid into a butterfly (O-grid) of five blocks of structured hexahedra. Node optimization, on by default for the meniscus, untangles any inverted elements and raises the scaled Jacobians: swept hexahedra reach minimum scaled Jacobians of about 0.5 on the real test menisci, with aspect ratios under 9. For them the section's thin inner edge is cut off straight at a quarter of its outer height (`--meniscus.inner-clip-ratio`), so the cut's top and bottom are edges the elements follow. The slice contours keep each corner of the section, such as the sharp inner edge, between the same two points on every slice, so the geometry's lines along the meniscus follow its ridges.
+- **Hexahedral meshing** with 8-node, 20-node, or 27-node hexahedra. By default the solid is split into a butterfly (O-grid) of five blocks of structured hexahedra, about `--meniscus.transverse-size` across and `--meniscus.circumferential-size` along, with the section's thin inner edge first rounded by a circle tangent to both faces (`--meniscus.inner-round-ratio`), so elements are not folded around a knife edge. `--meniscus.hex-design swept_quads` instead meshes the largest cross-section with unstructured quadrilaterals and sweeps them along the meniscus in layers, with the thin inner edge cut off straight at a quarter of its outer height (`--meniscus.inner-clip-ratio`), so the cut's top and bottom are edges the elements follow. Node optimization, on by default for the meniscus, untangles any inverted elements and raises the scaled Jacobians, keeping the surface's quadrilaterals square as nodes slide along it. The slice contours keep each corner of the section, such as the sharp inner edge, between the same two points on every slice, so the geometry's lines along the meniscus follow its ridges.
 
 For the tibial, patellar, and femoral cartilage:
 
@@ -59,7 +59,7 @@ Each run saves the configuration it used, so it can be repeated with `--config`.
 | 20-node hexahedra | `--meniscus.hex-blocks true` | `--element-type hex20` |
 | 27-node hexahedra | `--meniscus.hex-blocks true` | `--element-type hex27` |
 
-Add `--meniscus.hex-design butterfly --meniscus.points-per-slice 10` for the meniscus's structured butterfly blocks. For the cartilage, `--cartilage.hex-blocks true` builds the B-rep with the defaults that suit hexahedra; any cartilage B-rep can be meshed with either element shape.
+The meniscus's hexahedra are the structured butterfly blocks by default; add `--meniscus.hex-design swept_quads` for swept hexahedra. For the cartilage, `--cartilage.hex-blocks true` builds the B-rep with the defaults that suit hexahedra; any cartilage B-rep can be meshed with either element shape.
 
 ## Tutorials
 
