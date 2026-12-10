@@ -235,6 +235,7 @@ def test_menisci_and_cartilage_default_to_smooth_contact_surfaces():
     assert MeniscusBrep().slice_smoothing == 3.0
     assert MeniscusMesh().surface_deviation == 0.03
     assert MeniscusMesh().roughness_weight == 100.0
+    assert MeniscusMesh().shape_weight == CartilageMesh().shape_weight == 3.0
     for section in (CartilageMesh(), FemoralCartilageMesh()):
         assert section.surface_deviation == 0.03
         assert section.roughness_weight == 100.0

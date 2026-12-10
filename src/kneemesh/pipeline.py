@@ -537,6 +537,7 @@ def _optimize(mesh: Mesh, config: StructureMesh) -> Mesh:
         config.aspect_weight,
         config.warp_weight,
         config.roughness_weight,
+        config.shape_weight,
     )
     after = mesh_quality(optimized)
     logger.info(

@@ -9,6 +9,7 @@ from kneemesh.brep import gmsh_session
 from kneemesh.geo.meniscus import centerline, contours_to_hex_blocks, slice_isocontour
 from kneemesh.mesh.meniscus import hexahedral_mesh
 from kneemesh.mesh_optimization import (
+    _boundary_faces,
     _constraints,
     _corner_scaled_jacobians,
     _gauss_samples,
@@ -18,6 +19,7 @@ from kneemesh.mesh_optimization import (
     _objective,
     _relax_curvature,
     _roughness,
+    _surface_shape,
     _untangling_objective,
     _warp_objective,
     element_quality,
@@ -294,6 +296,59 @@ def test_valid_elements_keep_their_curvature():
     gentle = replace(mesh, nodes=straight + 0.2 * (mesh.nodes - straight))
 
     assert _relax_curvature(gentle, _hexahedron_corners(gentle)) is gentle
+
+
+def test_shape_weight_must_not_be_negative():
+    with pytest.raises(ValueError, match="shape_weight"):
+        optimize_hexahedral_mesh(cube_grid(2), shape_weight=-1.0)
+
+
+def test_surface_shape_gradient_matches_finite_differences():
+    mesh = cube_grid(3, perturbation=0.2)
+    faces = _boundary_faces(_hexahedron_corners(mesh))
+    shape = _surface_shape(mesh.nodes, faces, 2.0)
+    rng = np.random.default_rng(4)
+    nodes = mesh.nodes + rng.uniform(-0.05, 0.05, mesh.nodes.shape)
+    change = rng.uniform(-1, 1, mesh.nodes.shape)
+    _, gradient = shape.objective(nodes)
+
+    step = 1e-6
+    difference = (shape.objective(nodes + step * change)[0] - shape.objective(nodes - step * change)[0]) / (2 * step)
+
+    assert np.sum(gradient * change) == pytest.approx(difference, rel=1e-6)
+
+
+def test_surface_shape_is_zero_for_square_corners_at_any_size_and_grows_with_shear_and_stretch():
+    mesh = cube_grid(3)
+    faces = _boundary_faces(_hexahedron_corners(mesh))
+    shape = _surface_shape(mesh.nodes, faces, 1.0)
+    rotation = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    x, y, z = mesh.nodes.T
+
+    def energy(nodes):
+        return shape.objective(nodes)[0]
+
+    assert energy(mesh.nodes) == pytest.approx(0.0, abs=1e-12)
+    assert energy(2.5 * mesh.nodes @ rotation.T + 1.0) == pytest.approx(0.0, abs=1e-12)
+    # Sliding the top's nodes along it shears its faces; stretching the cube along x stretches four of its sides.
+    sheared = mesh.nodes + np.column_stack((0.1 * np.isclose(z, 1.0) * np.sin(np.pi * y), np.zeros_like(x), np.zeros_like(x)))
+    stretched = mesh.nodes * [2.0, 1.0, 1.0]
+    assert energy(sheared) > 0
+    assert energy(stretched) > energy(mesh.nodes * [1.2, 1.0, 1.0]) > 0
+
+
+def test_shape_weight_keeps_surface_quadrilaterals_square_while_optimizing():
+    mesh = cube_grid(4, perturbation=0.25, seed=2)
+    faces = _boundary_faces(_hexahedron_corners(mesh))
+
+    def surface_distortion(result):
+        return _surface_shape(mesh.nodes, faces, 1.0).objective(result.nodes)[0]
+
+    free = optimize_hexahedral_mesh(mesh, surface_travel=0.5)
+    shaped = optimize_hexahedral_mesh(mesh, surface_travel=0.5, shape_weight=3.0)
+
+    assert surface_distortion(shaped) < surface_distortion(free)
+    assert mesh_quality(shaped).inverted == 0
 
 
 def test_roughness_weight_must_not_be_negative():

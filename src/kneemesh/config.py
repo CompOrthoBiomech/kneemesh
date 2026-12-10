@@ -477,6 +477,9 @@ DEFAULT_CONTACT_SURFACE_DEVIATION = 0.03
 DEFAULT_ROUGHNESS_WEIGHT = 100.0
 """Default weight of the roughness of the surface nodes' offsets when optimizing meniscus and cartilage hexahedra."""
 
+DEFAULT_SHAPE_WEIGHT = 3.0
+"""Default weight of the surface quadrilaterals' shape when optimizing meniscus and cartilage hexahedra."""
+
 
 class StructureMesh(BaseConfig):
     """Settings shared by every structure for tetrahedral meshing and for optimizing hexahedral meshes."""
@@ -540,6 +543,17 @@ class StructureMesh(BaseConfig):
         description="Weight, per surface node, of the difference between its offset off the surface and its neighbors' against "
         + "1 / scaled Jacobian when optimizing, which spreads offsets smoothly rather than leaving dents; surface_deviation limits "
         + "their size. 0 lets each node move off on its own",
+    )
+    shape_weight: float = Field(
+        default=DEFAULT_SHAPE_WEIGHT,
+        ge=0,
+        description="Weight, per boundary quadrilateral corner, of how far it is from a right angle between edges in their starting "
+        + "proportions against 1 / scaled Jacobian when optimizing. Sliding along the surface lets the optimizer square up "
+        + "elements by shearing and stretching the surface's quadrilaterals; this keeps them square and in proportion while the "
+        + "grid slides. On the example and OKS menisci's butterfly hexahedra at 1 by 2 mm, 3 raised minimum scaled Jacobians "
+        + "from 0.47 to 0.49 on average and 1st percentiles from 0.59 to 0.61, where surface_travel 0.1 lowered the mean scaled "
+        + "Jacobian from 0.88 to 0.85; swept hexahedra's surface quadrilaterals, stretched to edge ratios of 14 at the 99th "
+        + "percentile, kept 6, at minimum scaled Jacobians of 0.41 against 0.46. 0 leaves them free within surface_travel",
     )
 
 

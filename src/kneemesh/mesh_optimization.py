@@ -19,7 +19,11 @@ Up to three strategies run in turn on the hexahedra's corner nodes:
    surface, which corner measures cannot see. A fourth, roughness_weight
    times the sum of the surface nodes' squared differences between their
    offset off the surface and their neighbors' mean, spreads each offset
-   smoothly over the nodes around it, so none is left as a dent or bump.
+   smoothly over the nodes around it, so none is left as a dent or bump. A
+   fifth, shape_weight times the boundary quadrilaterals' corners' condition
+   numbers against right angles between edges in their starting
+   proportions, keeps sliding nodes from shearing and stretching the
+   surface's quadrilaterals.
 
 High-order hexahedra are also measured at the points of the Gauss rules
 simulations integrate them with, where their curved edges can invert an
@@ -339,6 +343,66 @@ def _roughness(constraints: _Constraints, corners: np.ndarray, weight: float) ->
     return _Roughness(weight, constraints.origin, operator)
 
 
+@dataclass(frozen=True, eq=False)
+class _SurfaceShape:
+    """How far the boundary quadrilaterals' corners are from right angles between edges in their starting proportions.
+
+    For each corner, P = [a, b] holds its two edges, and the target T is
+    diag(|a0|, |b0|), a right angle between its starting edges' lengths, so
+    M = P T^-1. Its two-dimensional Frobenius condition number
+    mu = |M|_F^2 / (2 |m1 x m2|) is 1 when the corner is square and its
+    edges keep their starting ratio, at any size, and grows as it is sheared
+    or stretched along the surface, without bound as it degenerates. The
+    term is the sum of mu - 1, so the surface's grid may slide and change
+    size smoothly, but sliding cannot stretch its quadrilaterals, and it
+    squares up sheared ones rather than keeping them as they started.
+    """
+
+    weight: float
+    faces: np.ndarray  # (F, 4) boundary quadrilaterals
+    inverse_targets: np.ndarray  # (F, 4, 2, 2) T^-1 for each face's corners, diagonal
+
+    def objective(self, nodes: np.ndarray) -> tuple[float, np.ndarray]:
+        """Return the weighted sum of mu - 1 over every corner and its gradient.
+
+        With S = |M|_F^2, c = m1 x m2, and A = |c|, d mu / dM = M / A - (mu / A) dA/dM,
+        dA/dm1 = m2 x c / A and dA/dm2 = c / A x m1, and d mu / dP = (d mu / dM) T^-T.
+        """
+        edges = _quad_corner_edges(nodes, self.faces)  # (F, 4, 3, 2)
+        maps = edges @ self.inverse_targets
+        first, second = maps[..., 0], maps[..., 1]
+        cross = np.cross(first, second)
+        area = np.linalg.norm(cross, axis=-1)
+        if not (area > 0).all():
+            return np.inf, np.zeros_like(nodes)
+        squared = np.einsum("...ij,...ij->...", maps, maps)
+        conditions = squared / (2 * area)
+        unit = cross / area[..., None]
+        d_area = np.stack((np.cross(second, unit), np.cross(unit, first)), axis=-1)
+        d_map = (maps - conditions[..., None, None] * d_area) / area[..., None, None]
+        d_edges = self.weight * d_map @ np.swapaxes(self.inverse_targets, -1, -2)
+        # Edge a runs from each corner to the next corner, b to the previous one.
+        corner, following, preceding = self.faces, np.roll(self.faces, -1, axis=1), np.roll(self.faces, 1, axis=1)
+        indices = np.concatenate((following.ravel(), preceding.ravel(), corner.ravel()))
+        values = np.concatenate((d_edges[..., 0].reshape(-1, 3), d_edges[..., 1].reshape(-1, 3), -d_edges.sum(axis=-1).reshape(-1, 3)))
+        gradient = np.column_stack([np.bincount(indices, weights=values[:, axis], minlength=len(nodes)) for axis in range(3)])
+        return self.weight * float((conditions - 1).sum()), gradient
+
+
+def _surface_shape(nodes: np.ndarray, faces: np.ndarray, weight: float) -> _SurfaceShape:
+    """Return the surface shape term for the boundary quadrilaterals, right angles between their starting edge lengths as targets."""
+    lengths = np.linalg.norm(_quad_corner_edges(nodes, faces), axis=-2)  # (F, 4, 2)
+    inverse_targets = np.zeros((*lengths.shape, 2))
+    inverse_targets[..., 0, 0], inverse_targets[..., 1, 1] = 1 / lengths[..., 0], 1 / lengths[..., 1]
+    return _SurfaceShape(weight, faces, inverse_targets)
+
+
+def _quad_corner_edges(nodes: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Return each quadrilateral corner's edges to the next and previous corner as columns, (F, 4, 3, 2)."""
+    points = nodes[faces]
+    return np.stack((np.roll(points, -1, axis=1) - points, np.roll(points, 1, axis=1) - points), axis=-1)
+
+
 def scaled_jacobians(mesh: Mesh) -> np.ndarray:
     """Return each hexahedron's scaled Jacobian, the smallest over its eight corners and, if high-order, its Gauss points.
 
@@ -616,6 +680,7 @@ def optimize_hexahedral_mesh(
     aspect_weight: float = 0.0,
     warp_weight: float = 0.0,
     roughness_weight: float = 0.0,
+    shape_weight: float = 0.0,
 ) -> Mesh:
     """Move a hexahedral mesh's nodes to raise its scaled Jacobians, keeping connectivity.
 
@@ -624,7 +689,9 @@ def optimize_hexahedral_mesh(
     squared Frobenius aspect ratios, plus warp_weight times the sum of the
     boundary quadrilaterals' squared warp measures (_warp_objective) and
     roughness_weight times the roughness of the surface nodes' offsets
-    (_Roughness). Optimization needs every element valid,
+    (_Roughness), plus shape_weight times how far the boundary
+    quadrilaterals' corners have changed shape along the surface
+    (_SurfaceShape). Optimization needs every element valid,
     so if smoothing leaves any corner's scaled Jacobian below 0.01, inverted
     or nearly, the mesh is untangled first, by raising every corner's toward
     0.2 until all reach 0.01, and optimization is skipped with a warning if
@@ -673,6 +740,13 @@ def optimize_hexahedral_mesh(
             neighbors' mean, over its local size. It spreads offsets smoothly
             over the surface; surface_deviation limits how large they are. 0
             lets each node move off on its own.
+        shape_weight: Weight against 1 / SJ, per boundary quadrilateral
+            corner, of its two-dimensional condition number against a right
+            angle between edges in their starting proportions, less 1.
+            Sliding along the surface lets 1 / SJ square up elements by
+            shearing and stretching the surface's quadrilaterals; this keeps
+            them square and in proportion while letting the grid slide and
+            change size smoothly. 0 leaves them free within surface_travel.
 
     Returns:
         A new Mesh with the same connectivity and moved nodes. High-order
@@ -689,9 +763,10 @@ def optimize_hexahedral_mesh(
         raise ValueError(f"Surface allowances must not be negative, got {surface_deviation} and {surface_travel}")
     if not 0 < feature_angle < 180:
         raise ValueError(f"feature_angle must be between 0 and 180 degrees, got {feature_angle}")
-    if aspect_weight < 0 or warp_weight < 0 or roughness_weight < 0:
+    if min(aspect_weight, warp_weight, roughness_weight, shape_weight) < 0:
         raise ValueError(
-            f"aspect_weight, warp_weight, and roughness_weight must not be negative, got {aspect_weight}, {warp_weight}, and {roughness_weight}"
+            "aspect_weight, warp_weight, roughness_weight, and shape_weight must not be negative, "
+            + f"got {aspect_weight}, {warp_weight}, {roughness_weight}, and {shape_weight}"
         )
 
     corners = _hexahedron_corners(mesh)
@@ -709,8 +784,12 @@ def optimize_hexahedral_mesh(
             logger.warning("Skipping optimization because untangling left inverted elements")
         else:
             faces = _boundary_faces(corners) if warp_weight else None
-            roughness = _roughness(constraints, corners, roughness_weight) if roughness_weight else None
-            positions = _optimize(positions, corners, constraints, optimization_iterations, aspect_weight, faces, warp_weight, samples, roughness)
+            extras: list[_Roughness | _SurfaceShape] = []
+            if roughness_weight:
+                extras.append(_roughness(constraints, corners, roughness_weight))
+            if shape_weight:
+                extras.append(_surface_shape(positions, _boundary_faces(corners), shape_weight))
+            positions = _optimize(positions, corners, constraints, optimization_iterations, aspect_weight, faces, warp_weight, samples, extras)
 
     result = replace(mesh, nodes=_move_high_order_nodes(mesh, corners, positions))
     after = mesh_quality(result)
@@ -875,16 +954,18 @@ def _optimize(
     faces: np.ndarray | None = None,
     warp_weight: float = 0.0,
     samples: Sequence[_GaussSamples] = (),
-    roughness: _Roughness | None = None,
+    extras: Sequence[_Roughness | _SurfaceShape] = (),
 ) -> np.ndarray:
-    """Minimize the objective, plus the offsets' roughness, by projected gradient descent with backtracking."""
+    """Minimize the objective, plus the extra terms (roughness, surface shape), by projected gradient descent with backtracking."""
 
     def objective(nodes: np.ndarray) -> tuple[float, np.ndarray]:
         energy, gradient = _objective(nodes, corners, aspect_weight, faces, warp_weight, samples)
-        if roughness is None or not np.isfinite(energy):
-            return energy, gradient
-        rough_energy, rough_gradient = roughness.objective(nodes)
-        return energy + rough_energy, gradient + rough_gradient
+        for extra in extras:
+            if not np.isfinite(energy):
+                break
+            extra_energy, extra_gradient = extra.objective(nodes)
+            energy, gradient = energy + extra_energy, gradient + extra_gradient
+        return energy, gradient
 
     # Scaling each node's step by its local size squared makes the step dimensionless.
     scale = _local_sizes(constraints.origin, corners)[:, None] ** 2
