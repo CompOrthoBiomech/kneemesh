@@ -1,0 +1,446 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
+
+    <!-- Generated with Sphinx 9.2.0 and Furo 2025.12.19 -->
+        <title>kneemesh.synthetic - kneemesh</title>
+      <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../_static/autodoc_pydantic.css" />
+    <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../index.html"><div class="brand">kneemesh</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon no-toc" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
+  
+  <span class="sidebar-brand-text">kneemesh</span>
+  
+</a><form class="sidebar-search-container" method="get" action="../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <ul>
+<li class="toctree-l1"><a class="reference internal" href="../../usage.html">Usage</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../tutorials.html">Tutorials</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../gui.html">GUI</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../pipeline.html">Pipeline</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../configuration.html">Configuration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../api.html">API reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../validation.html">Validation</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon no-toc" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <h1>Source code for kneemesh.synthetic</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""Synthetic LabelMaps of simplified knee structures, for tests and tutorials.</span>
+
+<span class="sd">Each shape is analytic, so its true size and form are known, and small</span>
+<span class="sd">enough to build and mesh in seconds. Physical units are mm.</span>
+<span class="sd">"""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">SimpleITK</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sitk</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">kneemesh.segmentation</span><span class="w"> </span><span class="kn">import</span> <span class="n">Segmentation</span>
+
+<span class="n">INNER_RADIUS</span> <span class="o">=</span> <span class="mf">10.0</span>
+<span class="sd">"""Inner radius of the meniscus's triangular cross section."""</span>
+<span class="n">OUTER_RADIUS</span> <span class="o">=</span> <span class="mf">20.0</span>
+<span class="sd">"""Outer radius of the meniscus's triangular cross section."""</span>
+<span class="n">HEIGHT</span> <span class="o">=</span> <span class="mf">8.0</span>
+<span class="sd">"""Height of the meniscus's cross section at its outer radius."""</span>
+<span class="n">SWEEP_DEGREES</span> <span class="o">=</span> <span class="mf">270.0</span>
+<span class="sd">"""Angle the meniscus's cross section sweeps about the z axis."""</span>
+
+<span class="n">BONE_RADIUS</span> <span class="o">=</span> <span class="mf">40.0</span>
+<span class="sd">"""Radius of the tibial cartilage's spherical bone."""</span>
+<span class="n">CARTILAGE_THICKNESS</span> <span class="o">=</span> <span class="mf">3.0</span>
+<span class="sd">"""Thickness of the tibial cartilage at its center."""</span>
+<span class="n">CARTILAGE_SEMI_AXES</span> <span class="o">=</span> <span class="p">(</span><span class="mf">15.0</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">)</span>
+<span class="sd">"""Semi-axes in x and y of the tibial cartilage's elliptical outline."""</span>
+<span class="n">THIN_CENTER</span> <span class="o">=</span> <span class="p">(</span><span class="o">-</span><span class="mf">6.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span>
+<span class="sd">"""Center in x and y of the tibial cartilage's thin dip."""</span>
+<span class="n">DEFECT_CENTER</span> <span class="o">=</span> <span class="p">(</span><span class="mf">6.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span>
+<span class="sd">"""Center in x and y of the tibial cartilage's optional defect."""</span>
+<span class="n">DEFECT_RADIUS</span> <span class="o">=</span> <span class="mf">2.5</span>
+<span class="sd">"""Radius of the tibial cartilage's optional defect."""</span>
+
+<span class="n">SHAFT_RADIUS</span> <span class="o">=</span> <span class="mf">6.0</span>
+<span class="sd">"""Radius of the bone's shaft."""</span>
+<span class="n">SHAFT_LENGTH</span> <span class="o">=</span> <span class="mf">25.0</span>
+<span class="sd">"""Length of the bone's shaft from the image's edge to its hemispherical end."""</span>
+<span class="n">CAVITY_RADIUS</span> <span class="o">=</span> <span class="mf">2.0</span>
+<span class="sd">"""Radius of the bone's internal cavity."""</span>
+
+<span class="n">FEMUR_RADIUS</span> <span class="o">=</span> <span class="mf">20.0</span>
+<span class="sd">"""Radius of the femoral cartilage's cylindrical femur."""</span>
+<span class="n">FEMORAL_THICKNESS</span> <span class="o">=</span> <span class="mf">2.0</span>
+<span class="sd">"""Thickness of the femoral cartilage's shell."""</span>
+<span class="n">TROCHLEA_DEGREES</span> <span class="o">=</span> <span class="mf">68.0</span>
+<span class="sd">"""Angle the trochlea spans about the femur's axis."""</span>
+<span class="n">CONDYLE_DEGREES</span> <span class="o">=</span> <span class="mf">136.0</span>
+<span class="sd">"""Angle the condyles span beyond the trochlea."""</span>
+<span class="n">NOTCH_HALF_WIDTH</span> <span class="o">=</span> <span class="mf">6.0</span>
+<span class="sd">"""Half the width of the notch between the condyles."""</span>
+<span class="n">FEMORAL_HALF_WIDTH</span> <span class="o">=</span> <span class="mf">18.0</span>
+<span class="sd">"""Half the femoral cartilage's width along the femur's axis."""</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_grid</span><span class="p">(</span><span class="n">origin</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">],</span> <span class="n">size</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">],</span> <span class="n">spacing</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Broadcastable z, y, x voxel center coordinates of a grid, in numpy's (z, y, x) order."""</span>
+    <span class="n">z</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">x</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="n">origin</span><span class="p">[</span><span class="n">axis</span><span class="p">]</span> <span class="o">+</span> <span class="n">spacing</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">size</span><span class="p">[</span><span class="n">axis</span><span class="p">])[</span><span class="n">shape</span><span class="p">]</span>
+        <span class="k">for</span> <span class="n">axis</span><span class="p">,</span> <span class="n">shape</span> <span class="ow">in</span> <span class="p">((</span><span class="mi">2</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">s_</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">,</span> <span class="kc">None</span><span class="p">]),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">s_</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">s_</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="p">:]))</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">z</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">x</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_image</span><span class="p">(</span><span class="n">values</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">origin</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">],</span> <span class="n">spacing</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">sitk</span><span class="o">.</span><span class="n">Image</span><span class="p">:</span>
+    <span class="n">image</span> <span class="o">=</span> <span class="n">sitk</span><span class="o">.</span><span class="n">GetImageFromArray</span><span class="p">(</span><span class="n">values</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">uint8</span><span class="p">))</span>
+    <span class="n">image</span><span class="o">.</span><span class="n">SetSpacing</span><span class="p">((</span><span class="n">spacing</span><span class="p">,)</span> <span class="o">*</span> <span class="mi">3</span><span class="p">)</span>
+    <span class="n">image</span><span class="o">.</span><span class="n">SetOrigin</span><span class="p">(</span><span class="n">origin</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">image</span>
+
+
+<div class="viewcode-block" id="meniscus_label">
+<a class="viewcode-back" href="../../api.html#kneemesh.synthetic.meniscus_label">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">meniscus_label</span><span class="p">(</span><span class="n">center</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">))</span> <span class="o">-&gt;</span> <span class="n">sitk</span><span class="o">.</span><span class="n">Image</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""An approximate meniscus as a sitkUInt8 LabelMap with label 1.</span>
+
+<span class="sd">    A triangular (r, z) cross section, with vertices (INNER_RADIUS, -HEIGHT / 2),</span>
+<span class="sd">    (OUTER_RADIUS, -HEIGHT / 2), and (OUTER_RADIUS, HEIGHT / 2), swept</span>
+<span class="sd">    SWEEP_DEGREES about the z axis through center, which is the image's center.</span>
+<span class="sd">    The sweep is centered on +x, leaving the gap facing -x. Its thin edge</span>
+<span class="sd">    faces inward, as a meniscus's does.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        center: Physical point the cross section sweeps about.</span>
+<span class="sd">    """</span>
+    <span class="n">spacing</span> <span class="o">=</span> <span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
+    <span class="n">origin</span> <span class="o">=</span> <span class="p">(</span><span class="n">center</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="mf">25.0</span><span class="p">,</span> <span class="n">center</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="mf">25.0</span><span class="p">,</span> <span class="n">center</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span> <span class="o">-</span> <span class="mf">8.0</span><span class="p">)</span>
+    <span class="n">z</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">x</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="n">origin</span><span class="p">[</span><span class="n">axis</span><span class="p">]</span> <span class="o">+</span> <span class="n">spacing</span><span class="p">[</span><span class="n">axis</span><span class="p">]</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">count</span><span class="p">)[</span><span class="n">shape</span><span class="p">]</span> <span class="o">-</span> <span class="n">center</span><span class="p">[</span><span class="n">axis</span><span class="p">]</span>
+        <span class="k">for</span> <span class="n">axis</span><span class="p">,</span> <span class="n">count</span><span class="p">,</span> <span class="n">shape</span> <span class="ow">in</span> <span class="p">((</span><span class="mi">2</span><span class="p">,</span> <span class="mi">17</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">s_</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">,</span> <span class="kc">None</span><span class="p">]),</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">101</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">s_</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">101</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">s_</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="p">:]))</span>
+    <span class="p">)</span>
+    <span class="n">radius</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">x</span><span class="o">**</span><span class="mi">2</span> <span class="o">+</span> <span class="n">y</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span>
+    <span class="n">angle</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arctan2</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">x</span><span class="p">))</span>
+    <span class="n">height_above_base</span> <span class="o">=</span> <span class="n">z</span> <span class="o">+</span> <span class="n">HEIGHT</span> <span class="o">/</span> <span class="mi">2</span>
+    <span class="n">rim_fraction</span> <span class="o">=</span> <span class="p">(</span><span class="n">radius</span> <span class="o">-</span> <span class="n">INNER_RADIUS</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">OUTER_RADIUS</span> <span class="o">-</span> <span class="n">INNER_RADIUS</span><span class="p">)</span>
+    <span class="n">cross_section</span> <span class="o">=</span> <span class="p">(</span><span class="n">radius</span> <span class="o">&lt;=</span> <span class="n">OUTER_RADIUS</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">height_above_base</span> <span class="o">&gt;=</span> <span class="mf">0.0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">height_above_base</span> <span class="o">&lt;=</span> <span class="n">HEIGHT</span> <span class="o">*</span> <span class="n">rim_fraction</span><span class="p">)</span>
+    <span class="n">image</span> <span class="o">=</span> <span class="n">sitk</span><span class="o">.</span><span class="n">GetImageFromArray</span><span class="p">((</span><span class="n">cross_section</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">angle</span> <span class="o">&lt;=</span> <span class="n">math</span><span class="o">.</span><span class="n">radians</span><span class="p">(</span><span class="n">SWEEP_DEGREES</span> <span class="o">/</span> <span class="mi">2</span><span class="p">)))</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">uint8</span><span class="p">))</span>
+    <span class="n">image</span><span class="o">.</span><span class="n">SetSpacing</span><span class="p">(</span><span class="n">spacing</span><span class="p">)</span>
+    <span class="n">image</span><span class="o">.</span><span class="n">SetOrigin</span><span class="p">(</span><span class="n">origin</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">image</span></div>
+
+
+
+<div class="viewcode-block" id="tibial_cartilage">
+<a class="viewcode-back" href="../../api.html#kneemesh.synthetic.tibial_cartilage">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">tibial_cartilage</span><span class="p">(</span><span class="n">defect</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Segmentation</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""A tibial cartilage cap (lateral_tibial_cartilage, value 2) on a spherical bone (tibia, value 1).</span>
+
+<span class="sd">    The bone is a sphere of radius BONE_RADIUS whose top touches z = 0. The</span>
+<span class="sd">    cartilage lies on it, over an ellipse with CARTILAGE_SEMI_AXES in x and</span>
+<span class="sd">    y, with a thickness of CARTILAGE_THICKNESS at its center tapering to 0 at</span>
+<span class="sd">    its rim like an ellipsoid's. A Gaussian dip of sigma 2.5 mm around</span>
+<span class="sd">    THIN_CENTER thins it to 15% there.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        defect: Leave a cylinder of DEFECT_RADIUS around DEFECT_CENTER without cartilage.</span>
+<span class="sd">    """</span>
+    <span class="n">spacing</span><span class="p">,</span> <span class="n">origin</span><span class="p">,</span> <span class="n">size</span> <span class="o">=</span> <span class="mf">0.5</span><span class="p">,</span> <span class="p">(</span><span class="o">-</span><span class="mf">18.75</span><span class="p">,</span> <span class="o">-</span><span class="mf">13.75</span><span class="p">,</span> <span class="o">-</span><span class="mf">6.0</span><span class="p">),</span> <span class="p">(</span><span class="mi">76</span><span class="p">,</span> <span class="mi">56</span><span class="p">,</span> <span class="mi">22</span><span class="p">)</span>
+    <span class="n">z</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">x</span> <span class="o">=</span> <span class="n">_grid</span><span class="p">(</span><span class="n">origin</span><span class="p">,</span> <span class="n">size</span><span class="p">,</span> <span class="n">spacing</span><span class="p">)</span>
+    <span class="n">radius</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">x</span><span class="o">**</span><span class="mi">2</span> <span class="o">+</span> <span class="n">y</span><span class="o">**</span><span class="mi">2</span> <span class="o">+</span> <span class="p">(</span><span class="n">z</span> <span class="o">+</span> <span class="n">BONE_RADIUS</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span>
+    <span class="n">semi_x</span><span class="p">,</span> <span class="n">semi_y</span> <span class="o">=</span> <span class="n">CARTILAGE_SEMI_AXES</span>
+    <span class="n">taper</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="p">(</span><span class="n">x</span> <span class="o">/</span> <span class="n">semi_x</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">-</span> <span class="p">(</span><span class="n">y</span> <span class="o">/</span> <span class="n">semi_y</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="kc">None</span><span class="p">))</span>
+    <span class="n">dip</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="mf">0.85</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">((</span><span class="n">x</span> <span class="o">-</span> <span class="n">THIN_CENTER</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">+</span> <span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="n">THIN_CENTER</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="mf">2.5</span><span class="o">**</span><span class="mi">2</span><span class="p">))</span>
+    <span class="n">cartilage</span> <span class="o">=</span> <span class="p">(</span><span class="n">radius</span> <span class="o">&gt;=</span> <span class="n">BONE_RADIUS</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">radius</span> <span class="o">&lt;=</span> <span class="n">BONE_RADIUS</span> <span class="o">+</span> <span class="n">CARTILAGE_THICKNESS</span> <span class="o">*</span> <span class="n">taper</span> <span class="o">*</span> <span class="n">dip</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">defect</span><span class="p">:</span>
+        <span class="n">cartilage</span> <span class="o">&amp;=</span> <span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="n">DEFECT_CENTER</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">+</span> <span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="n">DEFECT_CENTER</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">&gt;</span> <span class="n">DEFECT_RADIUS</span><span class="o">**</span><span class="mi">2</span>
+    <span class="n">image</span> <span class="o">=</span> <span class="n">_image</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">cartilage</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">radius</span> <span class="o">&lt;</span> <span class="n">BONE_RADIUS</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">)),</span> <span class="n">origin</span><span class="p">,</span> <span class="n">spacing</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">Segmentation</span><span class="p">(</span><span class="n">image</span><span class="p">,</span> <span class="p">{</span><span class="s2">"tibia"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">"lateral_tibial_cartilage"</span><span class="p">:</span> <span class="mi">2</span><span class="p">})</span></div>
+
+
+
+<div class="viewcode-block" id="femoral_cartilage">
+<a class="viewcode-back" href="../../api.html#kneemesh.synthetic.femoral_cartilage">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">femoral_cartilage</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Segmentation</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""A femoral cartilage (femoral_cartilage, value 2) on a cylindrical femur (femur, value 1).</span>
+
+<span class="sd">    The femur is a cylinder of radius FEMUR_RADIUS along x. The cartilage is</span>
+<span class="sd">    a shell FEMORAL_THICKNESS thick on it: a trochlea over TROCHLEA_DEGREES</span>
+<span class="sd">    from the +y axis toward +z across abs(x) &lt;= FEMORAL_HALF_WIDTH, continued</span>
+<span class="sd">    by two condyles over a further CONDYLE_DEGREES where NOTCH_HALF_WIDTH &lt;=</span>
+<span class="sd">    abs(x) &lt;= FEMORAL_HALF_WIDTH, so unrolled it is a U around the notch.</span>
+<span class="sd">    """</span>
+    <span class="n">spacing</span><span class="p">,</span> <span class="n">origin</span><span class="p">,</span> <span class="n">size</span> <span class="o">=</span> <span class="mf">0.5</span><span class="p">,</span> <span class="p">(</span><span class="o">-</span><span class="mf">22.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">24.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">24.0</span><span class="p">),</span> <span class="p">(</span><span class="mi">89</span><span class="p">,</span> <span class="mi">97</span><span class="p">,</span> <span class="mi">97</span><span class="p">)</span>
+    <span class="n">z</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">x</span> <span class="o">=</span> <span class="n">_grid</span><span class="p">(</span><span class="n">origin</span><span class="p">,</span> <span class="n">size</span><span class="p">,</span> <span class="n">spacing</span><span class="p">)</span>
+    <span class="n">radius</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">y</span><span class="o">**</span><span class="mi">2</span> <span class="o">+</span> <span class="n">z</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span>
+    <span class="n">angle</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">degrees</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arctan2</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">y</span><span class="p">))</span> <span class="o">%</span> <span class="mi">360</span>
+    <span class="n">across</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+    <span class="n">trochlea</span> <span class="o">=</span> <span class="p">(</span><span class="n">angle</span> <span class="o">&lt;=</span> <span class="n">TROCHLEA_DEGREES</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">across</span> <span class="o">&lt;=</span> <span class="n">FEMORAL_HALF_WIDTH</span><span class="p">)</span>
+    <span class="n">condyles</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="p">(</span><span class="n">angle</span> <span class="o">&gt;</span> <span class="n">TROCHLEA_DEGREES</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">angle</span> <span class="o">&lt;=</span> <span class="n">TROCHLEA_DEGREES</span> <span class="o">+</span> <span class="n">CONDYLE_DEGREES</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">across</span> <span class="o">&gt;=</span> <span class="n">NOTCH_HALF_WIDTH</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">across</span> <span class="o">&lt;=</span> <span class="n">FEMORAL_HALF_WIDTH</span><span class="p">)</span>
+    <span class="p">)</span>
+    <span class="n">cartilage</span> <span class="o">=</span> <span class="p">(</span><span class="n">radius</span> <span class="o">&gt;=</span> <span class="n">FEMUR_RADIUS</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">radius</span> <span class="o">&lt;=</span> <span class="n">FEMUR_RADIUS</span> <span class="o">+</span> <span class="n">FEMORAL_THICKNESS</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">trochlea</span> <span class="o">|</span> <span class="n">condyles</span><span class="p">)</span>
+    <span class="n">bone</span> <span class="o">=</span> <span class="p">(</span><span class="n">radius</span> <span class="o">&lt;</span> <span class="n">FEMUR_RADIUS</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">across</span> <span class="o">&lt;=</span> <span class="n">FEMORAL_HALF_WIDTH</span> <span class="o">+</span> <span class="mf">4.0</span><span class="p">)</span>
+    <span class="n">image</span> <span class="o">=</span> <span class="n">_image</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">cartilage</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">bone</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">)),</span> <span class="n">origin</span><span class="p">,</span> <span class="n">spacing</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">Segmentation</span><span class="p">(</span><span class="n">image</span><span class="p">,</span> <span class="p">{</span><span class="s2">"femur"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">"femoral_cartilage"</span><span class="p">:</span> <span class="mi">2</span><span class="p">})</span></div>
+
+
+
+<div class="viewcode-block" id="bone_label">
+<a class="viewcode-back" href="../../api.html#kneemesh.synthetic.bone_label">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">bone_label</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">sitk</span><span class="o">.</span><span class="n">Image</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""A bone (label 1): a shaft of radius SHAFT_RADIUS along x, cut off by the image at x = 0.</span>
+
+<span class="sd">    The shaft runs SHAFT_LENGTH from the image's edge to a hemispherical end,</span>
+<span class="sd">    and holds a spherical cavity of radius CAVITY_RADIUS at its middle.</span>
+<span class="sd">    """</span>
+    <span class="n">spacing</span><span class="p">,</span> <span class="n">origin</span><span class="p">,</span> <span class="n">size</span> <span class="o">=</span> <span class="mf">0.5</span><span class="p">,</span> <span class="p">(</span><span class="mf">0.25</span><span class="p">,</span> <span class="o">-</span><span class="mf">8.75</span><span class="p">,</span> <span class="o">-</span><span class="mf">8.75</span><span class="p">),</span> <span class="p">(</span><span class="mi">66</span><span class="p">,</span> <span class="mi">36</span><span class="p">,</span> <span class="mi">36</span><span class="p">)</span>
+    <span class="n">z</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">x</span> <span class="o">=</span> <span class="n">_grid</span><span class="p">(</span><span class="n">origin</span><span class="p">,</span> <span class="n">size</span><span class="p">,</span> <span class="n">spacing</span><span class="p">)</span>
+    <span class="n">radial</span> <span class="o">=</span> <span class="n">y</span><span class="o">**</span><span class="mi">2</span> <span class="o">+</span> <span class="n">z</span><span class="o">**</span><span class="mi">2</span>
+    <span class="n">shaft</span> <span class="o">=</span> <span class="p">(</span><span class="n">radial</span> <span class="o">&lt;=</span> <span class="n">SHAFT_RADIUS</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">x</span> <span class="o">&lt;=</span> <span class="n">SHAFT_LENGTH</span><span class="p">)</span>
+    <span class="n">end</span> <span class="o">=</span> <span class="n">radial</span> <span class="o">+</span> <span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="n">SHAFT_LENGTH</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">&lt;=</span> <span class="n">SHAFT_RADIUS</span><span class="o">**</span><span class="mi">2</span>
+    <span class="n">cavity</span> <span class="o">=</span> <span class="n">radial</span> <span class="o">+</span> <span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="n">SHAFT_LENGTH</span> <span class="o">/</span> <span class="mi">2</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">&lt;=</span> <span class="n">CAVITY_RADIUS</span><span class="o">**</span><span class="mi">2</span>
+    <span class="k">return</span> <span class="n">_image</span><span class="p">((</span><span class="n">shaft</span> <span class="o">|</span> <span class="n">end</span><span class="p">)</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">cavity</span><span class="p">,</span> <span class="n">origin</span><span class="p">,</span> <span class="n">spacing</span><span class="p">)</span></div>
+
+</pre></div>
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          
+          
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, Scott Sibole
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer no-toc">
+      
+      
+      
+    </aside>
+  </div>
+</div><script src="../../_static/documentation_options.js?v=58050c01"></script>
+    <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
+    </body>
+</html>
