@@ -70,6 +70,16 @@ _CORNER_SEPARATION = 1 / 8
 _CLIP_STATIONS = 400
 _MAX_CLIP_HEIGHT = 0.5
 _CLIP_CORNER_MARGIN = 0.05
+# Rounded inner edges: each face is the dense points within _ROUND_FACE_REACH of the perimeter on its side of the tip,
+# upsampled _ROUND_UPSAMPLING times for distances; bisections take _ROUND_STEPS steps; radii are smoothed along the curve
+# by a Gaussian of _ROUND_SMOOTHING slices; the half-thickness is sampled at _ROUND_STATIONS points along the line from the tip.
+_ROUND_FACE_REACH = 0.4
+_ROUND_UPSAMPLING = 8
+_ROUND_STEPS = 50
+_ROUND_SMOOTHING = 1.0
+_ROUND_STATIONS = 600
+# A tip within this fraction of the radius of the circle's edge is already as round, and is left as it is.
+_ROUND_TOLERANCE = 0.01
 # Plane separation: every point of a contour must lie at least _PLANE_MARGIN of the slice spacing on its own side of
 # each neighbor's plane. Where two neighbors come closer, the normals around them are smoothed, up to
 # _PLANE_SMOOTHING_ROUNDS times, and the slices cut again.
@@ -157,6 +167,7 @@ def slice_isocontour(
     clip_ratio: float = 0.0,
     groove_ratio: float = DEFAULT_GROOVE_RATIO,
     smoothing_length: float = 0.0,
+    round_ratio: float = 0.0,
 ) -> list[ContourSlice]:
     """Slice a mesh with planes normal to a curve at uniform arc-length spacing.
 
@@ -184,6 +195,13 @@ def slice_isocontour(
     corner (see _clip_inner_edges). The contour is then its curved part,
     from one corner of the cut to the other, and a straight run back.
 
+    With round_ratio instead, each section's thin inner edge is rounded: the
+    contour runs around a circle tangent to both faces beside it, of radius
+    round_ratio times the section's half-thickness, its largest inscribed
+    radius along the line from the edge through the area centroid, smoothed
+    along the curve (see _round_inner_edges). A section rounder there than
+    the circle keeps its shape.
+
     Shallow concavities of each section, grooves the smoothed surface keeps
     from the label, are treated as noise and filled in toward the section's
     convex hull before corners are tracked (_fill_grooves): fully up to
@@ -208,14 +226,18 @@ def slice_isocontour(
             and partly filled up to twice that. 0 keeps every concavity.
         smoothing_length: Length scale in physical units of smoothing along
             the curve, as for smooth_contours. 0 does not smooth.
+        round_ratio: Radius of the circle rounding the sections' thin inner
+            edges, as a fraction of each section's half-thickness. 0 keeps
+            the inner edges sharp.
 
     Returns:
         The retained ContourSlices.
 
     Raises:
         ValueError: If spacing is not positive, points_per_slice is below 3,
-            a clipping height or ratio, groove_ratio, or smoothing_length is
-            negative, or a retained plane does not cut the mesh in a closed
+            a clipping height or ratio, groove_ratio, smoothing_length, or
+            round_ratio is negative, the inner edges are both clipped and
+            rounded, or a retained plane does not cut the mesh in a closed
             contour.
     """
     if spacing <= 0:
@@ -228,6 +250,10 @@ def slice_isocontour(
         raise ValueError(f"groove_ratio must not be negative, got {groove_ratio}")
     if smoothing_length < 0:
         raise ValueError(f"smoothing_length must not be negative, got {smoothing_length}")
+    if round_ratio < 0:
+        raise ValueError(f"round_ratio must not be negative, got {round_ratio}")
+    if round_ratio and (clip_height or clip_ratio):
+        raise ValueError("Clip the inner edges or round them, not both")
 
     curve_u, lengths = _arc_lengths(curve)
     count = math.floor(lengths[-1] / spacing) + 1
@@ -260,6 +286,10 @@ def slice_isocontour(
     aligned = _align_with_previous(retained)
     if clip_height or clip_ratio:
         contours = _clip_inner_edges(aligned, points_per_slice, clip_height, clip_ratio)
+    elif round_ratio:
+        # Corners are tracked on the sharp contours: a rounded inner edge turns too gradually to track, and rounding keeps point indices.
+        rounded, tracked = _round_inner_edges(aligned, round_ratio)
+        contours = _follow_corners(rounded, points_per_slice, tracked)
     else:
         contours = _follow_corners(aligned, points_per_slice)
     return smooth_contours(contours, smoothing_length)
@@ -713,7 +743,7 @@ def _align_with_previous(slices: list[ContourSlice]) -> list[ContourSlice]:
     return aligned
 
 
-def _follow_corners(slices: list[ContourSlice], count: int) -> list[ContourSlice]:
+def _follow_corners(slices: list[ContourSlice], count: int, tracked: tuple[np.ndarray, np.ndarray] | None = None) -> list[ContourSlice]:
     """Resample aligned dense contours to count points each, with every tracked corner at the same point index on every slice.
 
     A loft joins contours at shared parameters, so the corners' ridges then
@@ -726,10 +756,11 @@ def _follow_corners(slices: list[ContourSlice], count: int) -> list[ContourSlice
     between its neighbors, since a stretch's spacing changes at a corner and
     the loft overshoots where that change meets a smooth stretch of the
     contour. Without corners, points are evenly spaced from the aligned
-    start.
+    start. tracked gives corner tracks and weights found already, by
+    _corner_tracks, on contours with the same dense point indices.
     """
     dense = len(slices[0].points)
-    tracks, weights = (array[:, : min(_MAX_CORNERS, count)] for array in _corner_tracks(slices))
+    tracks, weights = (array[:, : min(_MAX_CORNERS, count)] for array in (tracked or _corner_tracks(slices)))
     if not tracks.shape[1]:
         return [replace(contour, points=resample_closed(contour.points, count)) for contour in slices]
     # Order the tracks around the contour from the sharpest, the first, which starts every contour.
@@ -763,6 +794,133 @@ def _follow_corners(slices: list[ContourSlice], count: int) -> list[ContourSlice
         fractions = corners[0] / dense + np.interp(np.arange(count) + 0.5, starts, positions)
         resampled.append(replace(contour, points=sample_closed(contour.points, fractions)))
     return resampled
+
+
+def _round_inner_edges(slices: list[ContourSlice], ratio: float) -> tuple[list[ContourSlice], tuple[np.ndarray, np.ndarray]]:
+    """Round each aligned dense contour's thin inner edge, keeping its point indices, and return them with the corner tracks.
+
+    The inner edge is the sharpest tracked corner, found before rounding.
+    Each section's radius is ratio times its half-thickness (_inscribed_radius),
+    smoothed along the curve by a Gaussian of _ROUND_SMOOTHING slices so the
+    rounding does not jump from slice to slice (_round_tip).
+    """
+    tracks, weights = _corner_tracks(slices)
+    if not tracks.shape[1]:
+        logger.warning("Found no inner edge to round, so the contours keep theirs")
+        return slices, (tracks, weights)
+    thicknesses = np.array([_inscribed_radius(contour, int(tip)) for contour, tip in zip(slices, tracks[:, 0], strict=True)])
+    radii = gaussian_filter1d(ratio * thicknesses, _ROUND_SMOOTHING, mode="nearest")
+    rounded = [_round_tip(contour, int(tip), float(radius)) for contour, tip, radius in zip(slices, tracks[:, 0], radii, strict=True)]
+    areas = np.array([contour.area for contour in rounded]) / np.array([contour.area for contour in slices])
+    logger.debug(
+        "Rounded the inner edges with radii of {:.3g} to {:.3g}, keeping {:.1%} to {:.1%} of the sections' areas",
+        radii.min(),
+        radii.max(),
+        areas.min(),
+        areas.max(),
+    )
+    return rounded, (tracks, weights)
+
+
+def _inscribed_radius(contour: ContourSlice, tip: int) -> float:
+    """Return a section's half-thickness: the largest distance to its boundary along the line from its tip through its area centroid."""
+    plane = _plane_coordinates(contour)
+    centroid = _plane_coordinates(replace(contour, points=_section_centroid(contour)[None]))[0]
+    reach = centroid - plane[tip]
+    stations = plane[tip] + np.outer(np.linspace(0.0, 3.0, _ROUND_STATIONS), reach)
+    inside = stations[_inside_polygon(plane, stations)]
+    if not len(inside):
+        return 0.0
+    return float(KDTree(_upsample(plane, closed=True)).query(inside)[0].max())
+
+
+def _round_tip(contour: ContourSlice, tip: int, radius: float) -> ContourSlice:
+    """Round a dense contour's corner at index tip with a circle of radius tangent to the faces either side of it.
+
+    The circle's center lies on the curve of points equally far from both
+    faces, where that distance is the radius, found by bisection along the
+    line from the tip through the centroid and across it. The dense points
+    between its tangent points move onto the arc, each to its fraction of
+    the arc length from one tangent point to the other, so the tip stays
+    near the arc's middle and every point keeps its index. A contour whose
+    tip is already as round as the circle, within _ROUND_TOLERANCE, or too
+    small for it, is returned as it is.
+    """
+    if radius <= 0:
+        return contour
+    plane = _plane_coordinates(contour)
+    count = len(plane)
+    reach = int(_ROUND_FACE_REACH * count)
+    # Each face runs from the tip outward: upper counterclockwise, lower clockwise.
+    faces = [(tip + step * np.arange(reach)) % count for step in (1, -1)]
+    upsampled = [_upsample(plane[face], closed=False) for face in faces]
+    trees = [KDTree(points) for points in upsampled]
+    centroid = _plane_coordinates(replace(contour, points=_section_centroid(contour)[None]))[0]
+    span = float(np.linalg.norm(centroid - plane[tip]))
+    direction = (centroid - plane[tip]) / span
+    across = np.array([-direction[1], direction[0]])
+
+    def balanced(depth: float) -> tuple[np.ndarray, float]:
+        # The point across the line at depth equally far from both faces, and that distance.
+        def gap(offset: float) -> float:
+            point = plane[tip] + depth * direction + offset * across
+            return float(trees[0].query(point)[0] - trees[1].query(point)[0])
+
+        low, high = -span, span
+        rising = gap(high) > 0
+        if rising == (gap(low) > 0):
+            point = plane[tip] + depth * direction
+            return point, float(min(tree.query(point)[0] for tree in trees))
+        for _ in range(_ROUND_STEPS):
+            middle = (low + high) / 2
+            low, high = (low, middle) if (gap(middle) > 0) == rising else (middle, high)
+        point = plane[tip] + depth * direction + (low + high) / 2 * across
+        return point, float(trees[0].query(point)[0])
+
+    if balanced(span)[1] < radius:
+        return contour
+    low, high = 0.0, span
+    for _ in range(_ROUND_STEPS):
+        middle = (low + high) / 2
+        low, high = (middle, high) if balanced(middle)[1] < radius else (low, middle)
+    center, _ = balanced(high)
+    if np.linalg.norm(plane[tip] - center) <= radius * (1 + _ROUND_TOLERANCE):
+        return contour
+    # Arc lengths along each face from the tip, of its dense points and of its tangent point.
+    face_lengths = [np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1)))) for points in upsampled]
+    tangents = [float(lengths[tree.query(center)[1]]) for tree, lengths in zip(trees, face_lengths, strict=True)]
+    start, end = (np.arctan2(*(points[tree.query(center)[1]] - center)[::-1]) for points, tree in zip(upsampled[::-1], trees[::-1], strict=True))
+    sweep = (end - start) % (2 * np.pi)
+    total = tangents[0] + tangents[1]
+    moved = plane.copy()
+    for (face, lengths), side in zip(
+        ((faces[0], face_lengths[0][::_ROUND_UPSAMPLING]), (faces[1], face_lengths[1][::_ROUND_UPSAMPLING])), (1, -1), strict=True
+    ):
+        within = lengths < tangents[0 if side == 1 else 1]
+        fractions = (tangents[1] + side * lengths[within]) / total
+        angles = start + fractions * sweep
+        moved[face[within]] = center + radius * np.column_stack((np.cos(angles), np.sin(angles)))
+    points = contour.center + moved[:, :1] * contour.u_axis + moved[:, 1:] * contour.v_axis
+    return replace(contour, points=points, area=_polygon_area(contour, points))
+
+
+def _upsample(points: np.ndarray, closed: bool) -> np.ndarray:
+    """Return a polyline with _ROUND_UPSAMPLING - 1 points added evenly along each segment, its own points at every _ROUND_UPSAMPLING-th."""
+    ends = np.roll(points, -1, axis=0) if closed else points[1:]
+    starts = points if closed else points[:-1]
+    steps = np.arange(_ROUND_UPSAMPLING) / _ROUND_UPSAMPLING
+    filled = (starts[:, None] + steps[None, :, None] * (ends - starts)[:, None]).reshape(-1, points.shape[1])
+    return filled if closed else np.vstack((filled, points[-1:]))
+
+
+def _inside_polygon(polygon: np.ndarray, points: np.ndarray) -> np.ndarray:
+    """Return which 2D points lie inside a closed polygon, by the even-odd rule."""
+    x, y = points[:, :1], points[:, 1:]
+    x0, y0 = polygon[:, 0], polygon[:, 1]
+    x1, y1 = np.roll(x0, -1), np.roll(y0, -1)
+    spans = (y0 > y) != (y1 > y)
+    slopes = (x1 - x0) / np.where(y1 == y0, 1.0, y1 - y0)
+    return np.count_nonzero(spans & (x < x0 + slopes * (y - y0)), axis=1) % 2 == 1
 
 
 def _clip_inner_edges(slices: list[ContourSlice], count: int, clip_height: float | None, clip_ratio: float) -> list[ContourSlice]:

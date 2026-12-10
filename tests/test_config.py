@@ -167,6 +167,17 @@ def test_meniscus_clips_its_inner_edge_only_for_swept_hexahedra_by_default():
         MeniscusBrep(inner_clip_ratio=0.2, cap="smooth")
 
 
+def test_meniscus_rounds_its_inner_edge_only_for_butterfly_hexahedra_by_default():
+    assert MeniscusBrep().resolved_inner_round_ratio == 0.0
+    assert MeniscusBrep(hex_blocks=True).resolved_inner_round_ratio == 0.5
+    assert MeniscusBrep(hex_blocks=True, hex_design="swept_quads").resolved_inner_round_ratio == 0.0
+    assert MeniscusBrep(hex_blocks=True, inner_clip_ratio=0.2).resolved_inner_round_ratio == 0.0
+    assert MeniscusBrep(hex_blocks=True, inner_round_ratio=0.0).resolved_inner_round_ratio == 0.0
+    assert MeniscusBrep(inner_round_ratio=0.3).resolved_inner_round_ratio == 0.3
+    with pytest.raises(pydantic.ValidationError, match="not both"):
+        MeniscusBrep(hex_blocks=True, hex_design="swept_quads", inner_round_ratio=0.5)
+
+
 def test_meniscus_hex_blocks_default_to_butterfly_blocks():
     assert MeniscusBrep().hex_design == "butterfly"
     assert MeniscusBrep.model_validate({"hex_blocks": True, "hex_design": "swept_quads"}).hex_design == "swept_quads"

@@ -15,7 +15,9 @@ from kneemesh.geo.meniscus import (
     _DENSE_POINTS,
     _PLANE_MARGIN,
     _butterfly_splits,
+    _inscribed_radius,
     _plane_overlaps,
+    _round_tip,
     _separate_planes,
     _slice_at,
     centerline,
@@ -779,6 +781,66 @@ def test_clipping_ratio_is_of_the_mean_outer_height(meniscus_mesh, meniscus_cent
 def test_clipping_rejects_negative_heights(meniscus_mesh, meniscus_centerline):
     with pytest.raises(ValueError, match="must not be negative"):
         slice_isocontour(meniscus_mesh, meniscus_centerline, spacing=5.0, clip_ratio=-0.1)
+
+
+def dense_wedge(count=512):
+    """A thin triangle with its tip at (10, 0), half-angle atan(4 / 15), and its back at x = -5, counterclockwise from the tip."""
+    corners = np.array([[10.0, 0.0], [-5.0, 4.0], [-5.0, -4.0]])
+    edges = np.roll(corners, -1, axis=0) - corners
+    lengths = np.linalg.norm(edges, axis=1)
+    distances = np.arange(count) / count * lengths.sum()
+    starts = np.concatenate(([0.0], np.cumsum(lengths)[:-1]))
+    side = np.searchsorted(starts, distances, side="right") - 1
+    points = corners[side] + ((distances - starts[side]) / lengths[side])[:, None] * edges[side]
+    return make_slice(np.column_stack((points, np.zeros(count))))
+
+
+def test_rounding_puts_a_tangent_circle_at_the_tip():
+    wedge = dense_wedge()
+    rounded = _round_tip(wedge, 0, 1.0)
+    moved = np.linalg.norm(rounded.points - wedge.points, axis=1) > 1e-9
+    # The circle touching both sides lies its radius over the half-angle's sine from the tip, along the axis.
+    center = np.array([10.0 - 1.0 / np.sin(np.arctan(4 / 15)), 0.0, 0.0])
+
+    # Its tangent points lie the radius over the half-angle's tangent along each side, 512 points spanning the perimeter.
+    reach = 1.0 / (4 / 15)
+    assert moved.sum() == pytest.approx(2 * reach / ((2 * np.hypot(15.0, 4.0) + 8) / 512) + 1, abs=3)
+    np.testing.assert_allclose(np.linalg.norm(rounded.points[moved] - center, axis=1), 1.0, atol=0.01)
+    assert rounded.points[0, 0] == pytest.approx(center[0] + 1.0, abs=0.01)
+    assert rounded.area < 60.0
+
+
+def test_rounding_leaves_a_section_rounder_than_its_circle():
+    angles = np.linspace(0, 2 * np.pi, 512, endpoint=False)
+    circle = make_slice(np.column_stack((3 * np.cos(angles), 3 * np.sin(angles), np.zeros(512))))
+
+    np.testing.assert_allclose(_round_tip(circle, 0, 1.0).points, circle.points)
+
+
+def test_half_thickness_is_the_largest_inscribed_radius_along_the_tips_line():
+    # The triangle's incenter lies on its axis, so its inradius, area over half its perimeter, is the half-thickness.
+    assert _inscribed_radius(dense_wedge(), 0) == pytest.approx(60.0 / (np.hypot(15.0, 4.0) + 4.0), rel=0.01)
+
+
+def test_rounding_pulls_the_fixtures_inner_edge_back(meniscus_mesh, meniscus_centerline, meniscus_slices):
+    rounded = slice_isocontour(meniscus_mesh, meniscus_centerline, spacing=5.0, round_ratio=0.5)
+
+    assert len(rounded) == len(meniscus_slices)
+    for contour, sharp in zip(rounded[2:-2], meniscus_slices[2:-2], strict=True):
+        assert len(contour.points) == len(sharp.points)
+        assert 0.9 < contour.area / sharp.area < 1.0
+
+        def tip_reach(section):
+            return np.linalg.norm((section.points[0] + section.points[-1]) / 2 - section.points.mean(axis=0))
+
+        assert tip_reach(contour) < tip_reach(sharp) - 0.2
+
+
+def test_rounding_rejects_clipping_and_negative_ratios(meniscus_mesh, meniscus_centerline):
+    with pytest.raises(ValueError, match="not both"):
+        slice_isocontour(meniscus_mesh, meniscus_centerline, spacing=5.0, clip_ratio=0.2, round_ratio=0.5)
+    with pytest.raises(ValueError, match="round_ratio"):
+        slice_isocontour(meniscus_mesh, meniscus_centerline, spacing=5.0, round_ratio=-0.5)
 
 
 def test_clipped_loft_has_a_face_for_the_cut(meniscus_clipped_solid, tmp_path):

@@ -268,6 +268,9 @@ class SurfaceBrep(BaseConfig):
 DEFAULT_INNER_CLIP_RATIO = 0.25
 """Default height of the cut off the meniscus's thin inner edge for swept hexahedra, as a fraction of its sections' mean greatest height."""
 
+DEFAULT_INNER_ROUND_RATIO = 0.5
+"""Default radius of the circle rounding the meniscus's thin inner edge for butterfly hexahedra, as a fraction of each section's half-thickness."""
+
 type MeniscusHexDesign = Literal["swept_quads", "butterfly"]
 """The solid a meniscus's hexahedra are made from: the lofted solid to sweep quadrilaterals through, or five butterfly blocks."""
 
@@ -300,6 +303,17 @@ class MeniscusBrep(SurfaceBrep):
         + "greatest heights, measured across the direction from each section's centroid to its inner edge, so near its outer side. "
         + f"None is {DEFAULT_INNER_CLIP_RATIO} for swept_quads hex_blocks and 0, no cut, otherwise. Each cut is at most half its "
         + "section's greatest height",
+    )
+    inner_round_ratio: OptionalFloat = Field(
+        default=None,
+        ge=0,
+        description="Radius of a circle rounding the sections' thin inner edge, tangent to the faces either side of it, as a fraction "
+        + "of each section's half-thickness (its largest inscribed radius along the line from the edge through its centroid), "
+        + f"smoothed along the meniscus. None is {DEFAULT_INNER_ROUND_RATIO} for butterfly hex_blocks and 0, a sharp edge, "
+        + "otherwise. On the example and OKS menisci, 0.5 gave radii of about 1 mm and kept 97-99.8% of the volume; optimized "
+        + "butterfly hexahedra's 1st-percentile scaled Jacobians rose from 0.61 to 0.65 on average and their minima stayed at 0.49, "
+        + "and no 20-node hexahedra started inverted, against 4 elements. 0.75 kept 90-97%. Sections rounder than the circle keep "
+        + "their shape. Not with a clipped inner edge",
     )
     groove_ratio: float = Field(
         default=DEFAULT_GROOVE_RATIO,
@@ -339,6 +353,8 @@ class MeniscusBrep(SurfaceBrep):
         clipped = bool(self.inner_clip_height) or bool(self.resolved_inner_clip_ratio)
         if clipped and not self.hex_blocks and self.cap == "smooth":
             raise ValueError("A clipped inner edge takes planar caps or none, not smooth ones")
+        if clipped and self.inner_round_ratio:
+            raise ValueError("Clip the inner edge or round it, not both")
         return self
 
     @property
@@ -347,6 +363,14 @@ class MeniscusBrep(SurfaceBrep):
         if self.inner_clip_ratio is not None:
             return self.inner_clip_ratio
         return DEFAULT_INNER_CLIP_RATIO if self.hex_blocks and self.hex_design == "swept_quads" and self.inner_clip_height is None else 0.0
+
+    @property
+    def resolved_inner_round_ratio(self) -> float:
+        """inner_round_ratio, or its default: DEFAULT_INNER_ROUND_RATIO for butterfly hex_blocks with an unclipped inner edge and 0 otherwise."""
+        if self.inner_round_ratio is not None:
+            return self.inner_round_ratio
+        clipped = bool(self.inner_clip_height) or bool(self.resolved_inner_clip_ratio)
+        return DEFAULT_INNER_ROUND_RATIO if self.hex_blocks and self.hex_design == "butterfly" and not clipped else 0.0
 
 
 DEFAULT_ARTICULAR_SMOOTHING = 1.0

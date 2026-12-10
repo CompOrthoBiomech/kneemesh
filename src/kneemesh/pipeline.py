@@ -282,6 +282,8 @@ def _meniscus_slices(segmentation: Segmentation, structure: Structure, config: M
     if config.inner_clip_height or config.resolved_inner_clip_ratio:
         clip = f"{config.inner_clip_height} mm" if config.inner_clip_height else f"{config.resolved_inner_clip_ratio} of the outer height"
         logger.info("Clipping the thin inner edge at {}", clip)
+    if config.resolved_inner_round_ratio:
+        logger.info("Rounding the thin inner edge at {} of the half-thickness", config.resolved_inner_round_ratio)
     if config.slice_smoothing:
         logger.info("Smoothing the slices along the centerline over {}", config.slice_smoothing)
     return slice_isocontour(
@@ -293,6 +295,7 @@ def _meniscus_slices(segmentation: Segmentation, structure: Structure, config: M
         config.resolved_inner_clip_ratio,
         config.groove_ratio,
         config.slice_smoothing,
+        config.resolved_inner_round_ratio,
     )
 
 
