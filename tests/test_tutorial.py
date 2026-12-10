@@ -104,6 +104,7 @@ def test_show_displays_figures_outside_explore_as_explore_does(monkeypatch, meni
     (box,) = shown
     assert isinstance(box, ipywidgets.Box) and isinstance(box.children[0], go.FigureWidget)
     assert box.layout.width == "100%"
+    assert box.children[0].layout.width == tutorial.FIGURE_WIDTH
 
 
 def test_show_collects_widgets_inside_explore_and_raises_its_first_error(monkeypatch, meniscus_smoothed_mesh):

@@ -60,6 +60,9 @@ _FACES = {
 _CORNERS = {"Tetrahedron": 4, "Hexahedron": 8, "Triangle": 3, "Quadrilateral": 4}
 # Plotly's height for a figure that sets none.
 _DEFAULT_FIGURE_HEIGHT = 450
+# Width of every figure in pixels. Left to Plotly, a figure took its output's width when drawn, which varied: on Colab
+# some cells' figures stretched across the page while others stayed at Plotly's 700.
+FIGURE_WIDTH = 700
 # Triangles across the shortest side of a B-rep's bounding box when it is drawn.
 _BREP_DIVISIONS = 12
 
@@ -142,19 +145,20 @@ def _as_widget(item: go.Figure | HTML | str) -> ipywidgets.Widget | go.FigureWid
     if isinstance(item, go.Figure):
         # A box of the figure's own height holds its place before Plotly draws it, so it cannot overlap its neighbors.
         height = item.layout.height or _DEFAULT_FIGURE_HEIGHT
-        return ipywidgets.Box([go.FigureWidget(item)], layout=ipywidgets.Layout(height=f"{height + 10}px", width="100%", overflow="hidden"))
+        return ipywidgets.Box([go.FigureWidget(item)], layout=ipywidgets.Layout(height=f"{height + 10}px", width="100%", overflow="auto hidden"))
     if isinstance(item, HTML):
         return ipywidgets.HTML(item.data)
     return ipywidgets.HTML(f"<pre>{html.escape(str(item))}</pre>")
 
 
-def figure(*traces: BaseTraceType | Iterable[BaseTraceType], title: str | None = None, height: int = 520) -> go.Figure:
+def figure(*traces: BaseTraceType | Iterable[BaseTraceType], title: str | None = None, height: int = 520, width: int = FIGURE_WIDTH) -> go.Figure:
     """A 3D figure of traces, or lists of them, with equal axis scales and the axes hidden.
 
     Args:
         traces: Traces from this module, each alone or in a list.
         title: Text above the figure.
         height: Height in pixels.
+        width: Width in pixels.
     """
     flat: list[BaseTraceType] = []
     for trace in traces:
@@ -164,6 +168,7 @@ def figure(*traces: BaseTraceType | Iterable[BaseTraceType], title: str | None =
     result.update_layout(
         title=title,
         height=height,
+        width=width,
         margin={"l": 0, "r": 0, "t": 40 if title else 10, "b": 0},
         scene={"aspectmode": "data", "xaxis": hidden, "yaxis": hidden, "zaxis": hidden},
         legend={"itemsizing": "constant", "x": 0.0, "y": 1.0},
@@ -343,7 +348,7 @@ def quality_summary(meshes: Mapping[str, Mesh]) -> HTML:
     return HTML(f"<table style='border-collapse: collapse'><tr>{head}</tr>{''.join(rows)}</table>")
 
 
-def quality_histogram(meshes: Mapping[str, Mesh], metric: str = SCALED_JACOBIAN, height: int = 320) -> go.Figure:
+def quality_histogram(meshes: Mapping[str, Mesh], metric: str = SCALED_JACOBIAN, height: int = 320, width: int = FIGURE_WIDTH) -> go.Figure:
     """Histograms of one quality metric over each mesh's elements, overlaid, each mesh in its series color."""
     title, low, high, _ = METRICS[metric]
     result = go.Figure()
@@ -365,6 +370,7 @@ def quality_histogram(meshes: Mapping[str, Mesh], metric: str = SCALED_JACOBIAN,
     result.update_layout(
         barmode="overlay",
         height=height,
+        width=width,
         margin={"l": 50, "r": 10, "t": 30, "b": 40},
         xaxis={"title": title, "gridcolor": "#e7e7e7"},
         yaxis={"title": "elements", "gridcolor": "#e7e7e7"},
