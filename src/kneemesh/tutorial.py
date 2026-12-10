@@ -58,6 +58,8 @@ _FACES = {
     "Hexahedron": ((0, 3, 2, 1), (0, 1, 5, 4), (0, 4, 7, 3), (1, 2, 6, 5), (2, 3, 7, 6), (4, 5, 6, 7)),
 }
 _CORNERS = {"Tetrahedron": 4, "Hexahedron": 8, "Triangle": 3, "Quadrilateral": 4}
+# Plotly's height for a figure that sets none.
+_DEFAULT_FIGURE_HEIGHT = 450
 # Triangles across the shortest side of a B-rep's bounding box when it is drawn.
 _BREP_DIVISIONS = 12
 
@@ -116,7 +118,9 @@ def explore(function: Callable[..., None], button: str = "Build", **controls: ip
             run.disabled, run.description = False, button
 
     run.on_click(update)
-    display(ipywidgets.VBox([*controls.values(), run, results]))
+    # Two outputs rather than one box: Colab drew figures over the controls when both shared a box.
+    display(ipywidgets.VBox([*controls.values(), run]))
+    display(results)
     results.children = _collect(function, values())
 
 
@@ -134,7 +138,9 @@ def _collect(function: Callable[..., None], values: Mapping[str, object]) -> tup
 
 def _as_widget(item: go.Figure | HTML | str) -> ipywidgets.Widget | go.FigureWidget:
     if isinstance(item, go.Figure):
-        return go.FigureWidget(item)
+        # A box of the figure's own height holds its place before Plotly draws it, so it cannot overlap its neighbors.
+        height = item.layout.height or _DEFAULT_FIGURE_HEIGHT
+        return ipywidgets.Box([go.FigureWidget(item)], layout=ipywidgets.Layout(height=f"{height + 10}px", width="100%", overflow="hidden"))
     if isinstance(item, HTML):
         return ipywidgets.HTML(item.data)
     return ipywidgets.HTML(f"<pre>{html.escape(str(item))}</pre>")

@@ -104,15 +104,21 @@ def test_show_collects_widgets_inside_explore_and_raises_its_first_error(monkeyp
         tutorial.show(*[figure] * count, "text", tutorial.HTML("<b>table</b>"))
 
     tutorial.explore(draw, "Go", count=ipywidgets.IntSlider(value=2))
-    (box,) = shown
-    assert isinstance(box, ipywidgets.VBox)
-    slider, button, results = box.children
-    assert isinstance(slider, ipywidgets.IntSlider) and isinstance(button, ipywidgets.Button) and isinstance(results, ipywidgets.VBox)
-    assert [type(child).__name__ for child in results.children] == ["FigureWidget", "FigureWidget", "HTML", "HTML"]
+    # The controls and the results are separate outputs, so a figure cannot overlap the controls.
+    controls, results = shown
+    assert isinstance(controls, ipywidgets.VBox) and isinstance(results, ipywidgets.VBox)
+    slider, button = controls.children
+    assert isinstance(slider, ipywidgets.IntSlider) and isinstance(button, ipywidgets.Button)
+
+    def kinds() -> list[str]:
+        return [type(child.children[0]).__name__ if isinstance(child, ipywidgets.Box) else type(child).__name__ for child in results.children]
+
+    assert kinds() == ["FigureWidget", "FigureWidget", "HTML", "HTML"]
+    assert results.children[0].layout.height == f"{figure.layout.height + 10}px"
 
     slider.value = 1
     button.click()
-    assert [type(child).__name__ for child in results.children] == ["FigureWidget", "HTML", "HTML"]
+    assert kinds() == ["FigureWidget", "HTML", "HTML"]
 
     def fail() -> None:
         raise ValueError("bad")
