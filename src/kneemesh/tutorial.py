@@ -71,15 +71,17 @@ _collected: list[ipywidgets.Widget | go.FigureWidget] | None = None
 def show(*items: go.Figure | HTML | str) -> None:
     """Show Plotly figures, HTML such as quality_summary's tables, and text.
 
-    Inside a function explore runs, they are collected and shown in the
-    explore cell's results, replacing the previous run's: figures as live
-    Plotly FigureWidgets. Elsewhere they are displayed in the cell.
+    Figures are live Plotly FigureWidgets everywhere, so every figure fills
+    the output's width as explore's do: Plotly's own renderer drew figures
+    outside explore at another width. Inside a function explore runs, they
+    are collected and shown in the explore cell's results, replacing the
+    previous run's. Elsewhere they are displayed in the cell.
     """
     for item in items:
         if _collected is not None:
             _collected.append(_as_widget(item))
         elif isinstance(item, go.Figure):
-            item.show()
+            display(_as_widget(item))
         elif isinstance(item, str):
             print(item)
         else:

@@ -93,6 +93,19 @@ def test_quality_summary_and_histogram_cover_each_mesh(meniscus_hexahedra, menis
     assert [trace.name for trace in histogram.data] == ["hex", "tet"]
 
 
+def test_show_displays_figures_outside_explore_as_explore_does(monkeypatch, meniscus_smoothed_mesh):
+    import ipywidgets
+
+    shown: list[object] = []
+    monkeypatch.setattr(tutorial, "display", shown.append)
+    figure = tutorial.figure(tutorial.surface_trace(meniscus_smoothed_mesh, "surface"))
+
+    tutorial.show(figure)
+    (box,) = shown
+    assert isinstance(box, ipywidgets.Box) and isinstance(box.children[0], go.FigureWidget)
+    assert box.layout.width == "100%"
+
+
 def test_show_collects_widgets_inside_explore_and_raises_its_first_error(monkeypatch, meniscus_smoothed_mesh):
     import ipywidgets
 
