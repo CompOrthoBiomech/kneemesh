@@ -5,7 +5,8 @@ function returns Plotly traces or figures built from numpy arrays, so the
 notebooks run the same in Jupyter and in Google Colab.
 """
 
-import os
+import html
+import traceback
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import gmsh
@@ -13,7 +14,7 @@ import ipywidgets
 import numpy as np
 import plotly.graph_objects as go
 import SimpleITK as sitk
-from IPython.display import display
+from IPython.display import HTML, display
 from plotly.basedatatypes import BaseTraceType
 from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkCommonDataModel import vtkPolyData
@@ -60,46 +61,83 @@ _CORNERS = {"Tetrahedron": 4, "Hexahedron": 8, "Triangle": 3, "Quadrilateral": 4
 # Triangles across the shortest side of a B-rep's bounding box when it is drawn.
 _BREP_DIVISIONS = 12
 
-INLINE_VARIABLE = "KNEEMESH_TUTORIAL_INLINE"
-"""Environment variable that, when set, makes explore draw its first run in the cell itself rather than in an Output widget.
 
-Headless clients such as nbclient wait out their whole timeout for a large
-figure displayed in an Output widget, so the notebook tests set it.
-"""
+# Widgets collected by show while explore runs a function, or None outside explore.
+_collected: list[ipywidgets.Widget | go.FigureWidget] | None = None
+
+
+def show(*items: go.Figure | HTML | str) -> None:
+    """Show Plotly figures, HTML such as quality_summary's tables, and text.
+
+    Inside a function explore runs, they are collected and shown in the
+    explore cell's results, replacing the previous run's: figures as live
+    Plotly FigureWidgets. Elsewhere they are displayed in the cell.
+    """
+    for item in items:
+        if _collected is not None:
+            _collected.append(_as_widget(item))
+        elif isinstance(item, go.Figure):
+            item.show()
+        elif isinstance(item, str):
+            print(item)
+        else:
+            display(item)
 
 
 def explore(function: Callable[..., None], button: str = "Build", **controls: ipywidgets.ValueWidget) -> None:
-    """Show controls for function's arguments, a button, and one output area that the button redraws.
+    """Show controls for function's arguments, a button, and the results of function, which the button replaces.
 
     function runs at once with the controls' starting values, and again with
-    their current values on every press of the button, its figures and text
-    replacing the last run's in the same area. An error shows its traceback
-    in the area, as ipywidgets.Output does. With INLINE_VARIABLE set, the
-    first run draws in the cell instead and its errors are raised.
+    their current values on every press of the button. What it passes to show
+    becomes widgets that replace the last run's. No ipywidgets.Output is
+    involved: Colab misrouted figures drawn into Output widgets, dropping some
+    and mixing cells' results, and nbclient waited out its whole timeout for
+    large ones. An error in the first run is raised in the cell; later ones
+    show their traceback in place of the results.
 
     Args:
-        function: Draws a result, taking each control's value by its name.
+        function: Shows its results with show, taking each control's value by its name.
         button: The button's label.
         controls: A widget per argument of function, by the argument's name.
     """
-    output = ipywidgets.Output()
+    results = ipywidgets.VBox()
     run = ipywidgets.Button(description=button, button_style="primary", icon="play")
 
-    def update(_: object = None) -> None:
+    def values() -> dict[str, object]:
+        return {name: control.value for name, control in controls.items()}
+
+    def update(_: object) -> None:
         run.disabled, run.description = True, "Working..."
         try:
-            with output:
-                output.clear_output(wait=True)
-                function(**{name: control.value for name, control in controls.items()})
+            results.children = _collect(function, values())
+        except Exception:  # noqa: BLE001 - shown in place of the results, as the cell would show it
+            results.children = (ipywidgets.HTML(f"<pre style='color: #dc3c3d'>{html.escape(traceback.format_exc())}</pre>"),)
         finally:
             run.disabled, run.description = False, button
 
     run.on_click(update)
-    display(ipywidgets.VBox([*controls.values(), run, output]))
-    if os.environ.get(INLINE_VARIABLE):
-        function(**{name: control.value for name, control in controls.items()})
-    else:
-        update()
+    display(ipywidgets.VBox([*controls.values(), run, results]))
+    results.children = _collect(function, values())
+
+
+def _collect(function: Callable[..., None], values: Mapping[str, object]) -> tuple[ipywidgets.Widget | go.FigureWidget, ...]:
+    """Run function with values, returning what it passes to show as widgets."""
+    global _collected
+    collected: list[ipywidgets.Widget | go.FigureWidget] = []
+    _collected = collected
+    try:
+        function(**values)
+    finally:
+        _collected = None
+    return tuple(collected)
+
+
+def _as_widget(item: go.Figure | HTML | str) -> ipywidgets.Widget | go.FigureWidget:
+    if isinstance(item, go.Figure):
+        return go.FigureWidget(item)
+    if isinstance(item, HTML):
+        return ipywidgets.HTML(item.data)
+    return ipywidgets.HTML(f"<pre>{html.escape(str(item))}</pre>")
 
 
 def figure(*traces: BaseTraceType | Iterable[BaseTraceType], title: str | None = None, height: int = 520) -> go.Figure:
@@ -233,16 +271,14 @@ def mesh_traces(
         return []
     triangles = np.vstack([faces[:, [0, 1, 2]], faces[:, [0, 2, 3]]]) if faces.shape[1] == 4 else faces
     label = f"{name} ({_element_total(mesh)} elements)"
-    if metric is None:
-        traces: list[go.Mesh3d | go.Scatter3d] = [_mesh3d(mesh.nodes, triangles, label, color, 1.0)]
+    values = _face_values(mesh, metric, owners, faces) if metric is not None else None
+    if values is None or np.isnan(values).all():
+        # A metric that does not apply, such as warp to tetrahedra, leaves the mesh its plain color.
+        missing = f", no {METRICS[metric][0].split(' (')[0].lower()}" if metric is not None else ""
+        traces: list[go.Mesh3d | go.Scatter3d] = [_mesh3d(mesh.nodes, triangles, label[:-1] + missing + ")", color, 1.0)]
     else:
+        assert metric is not None
         title, low, high, low_is_poor = METRICS[metric]
-        # Warp belongs to faces, not elements, so it is measured on the faces drawn, inner ones included.
-        values = (
-            _warps(mesh.nodes[faces])
-            if metric == WARP and faces.shape[1] == 4
-            else quality_of(mesh).get(metric, np.full(len(owners) + 1, np.nan))[owners]
-        )
         values = np.concatenate([values, values]) if faces.shape[1] == 4 else values
         traces = [
             go.Mesh3d(
@@ -280,9 +316,11 @@ def quality_of(mesh: Mesh) -> dict[str, np.ndarray]:
     return mesh.quality or element_quality(mesh)
 
 
-def quality_summary(meshes: Mapping[str, Mesh]) -> str:
-    """A Markdown table of each mesh's element count and quality: the worst, 1st percentile, and mean of each metric it has."""
-    rows = ["| mesh | elements | metric | worst | 1st percentile | mean |", "|---|---|---|---|---|---|"]
+def quality_summary(meshes: Mapping[str, Mesh]) -> HTML:
+    """A table of each mesh's element count and quality: the worst, 1st percentile, and mean of each metric it has."""
+    cell = "<td style='padding: 2px 10px; text-align: {}'>{}</td>"
+    head = "".join(f"<th style='padding: 2px 10px'>{name}</th>" for name in ("mesh", "elements", "metric", "worst", "1st percentile", "mean"))
+    rows = []
     for name, mesh in meshes.items():
         quality = quality_of(mesh)
         total = _element_total(mesh)
@@ -292,8 +330,9 @@ def quality_summary(meshes: Mapping[str, Mesh]) -> str:
                 continue
             worst = values.min() if low_is_poor else values.max()
             percentile = np.percentile(values, 1 if low_is_poor else 99)
-            rows.append(f"| {name} | {total} | {title} | {worst:.3f} | {percentile:.3f} | {values.mean():.3f} |")
-    return "\n".join(rows)
+            texts = (html.escape(name), str(total), title, f"{worst:.3f}", f"{percentile:.3f}", f"{values.mean():.3f}")
+            rows.append("<tr>" + "".join(cell.format("left" if column < 3 else "right", text) for column, text in enumerate(texts)) + "</tr>")
+    return HTML(f"<table style='border-collapse: collapse'><tr>{head}</tr>{''.join(rows)}</table>")
 
 
 def quality_histogram(meshes: Mapping[str, Mesh], metric: str = SCALED_JACOBIAN, height: int = 320) -> go.Figure:
@@ -327,6 +366,15 @@ def quality_histogram(meshes: Mapping[str, Mesh], metric: str = SCALED_JACOBIAN,
         showlegend=len(meshes) > 1,
     )
     return result
+
+
+def _face_values(mesh: Mesh, metric: str, owners: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """A metric's value on each drawn face: its element's, or for warp the quadrilateral's own; NaN where it does not apply."""
+    if metric == WARP:
+        # Warp belongs to faces, not elements, so it is measured on the faces drawn, inner ones included.
+        return _warps(mesh.nodes[faces]) if faces.shape[1] == 4 else np.full(len(faces), np.nan)
+    quality = quality_of(mesh)
+    return quality[metric][owners] if metric in quality else np.full(len(faces), np.nan)
 
 
 def _metric_values(quality: Mapping[str, np.ndarray], metric: str, elements: int) -> np.ndarray:

@@ -1,5 +1,6 @@
 import numpy as np
 import plotly.graph_objects as go
+import pytest
 
 from kneemesh import tutorial
 from kneemesh.mesh.bone import surface_mesh
@@ -84,7 +85,47 @@ def test_quality_summary_and_histogram_cover_each_mesh(meniscus_hexahedra, menis
     meshes = {"hex": meniscus_hexahedra, "tet": meniscus_tetrahedra}
     table = tutorial.quality_summary(meshes)
     histogram = tutorial.quality_histogram(meshes)
+    text = str(table.data)
 
-    assert table.count("| hex |") == 4 and table.count("| tet |") == 4
-    assert "Smallest dihedral angle" in table and "Face warp" in table
+    assert text.count("<td style='padding: 2px 10px; text-align: left'>hex</td>") == 4
+    assert text.count("<td style='padding: 2px 10px; text-align: left'>tet</td>") == 4
+    assert "Smallest dihedral angle" in text and "Face warp" in text
     assert [trace.name for trace in histogram.data] == ["hex", "tet"]
+
+
+def test_show_collects_widgets_inside_explore_and_raises_its_first_error(monkeypatch, meniscus_smoothed_mesh):
+    import ipywidgets
+
+    shown: list[object] = []
+    monkeypatch.setattr(tutorial, "display", shown.append)
+    figure = tutorial.figure(tutorial.surface_trace(meniscus_smoothed_mesh, "surface"))
+
+    def draw(count: int = 1) -> None:
+        tutorial.show(*[figure] * count, "text", tutorial.HTML("<b>table</b>"))
+
+    tutorial.explore(draw, "Go", count=ipywidgets.IntSlider(value=2))
+    (box,) = shown
+    assert isinstance(box, ipywidgets.VBox)
+    slider, button, results = box.children
+    assert isinstance(slider, ipywidgets.IntSlider) and isinstance(button, ipywidgets.Button) and isinstance(results, ipywidgets.VBox)
+    assert [type(child).__name__ for child in results.children] == ["FigureWidget", "FigureWidget", "HTML", "HTML"]
+
+    slider.value = 1
+    button.click()
+    assert [type(child).__name__ for child in results.children] == ["FigureWidget", "HTML", "HTML"]
+
+    def fail() -> None:
+        raise ValueError("bad")
+
+    with pytest.raises(ValueError, match="bad"):
+        tutorial.explore(fail)
+
+
+def test_mesh_traces_leave_a_mesh_plain_where_the_metric_does_not_apply(meniscus_hexahedra, meniscus_tetrahedra):
+    (hexahedra,) = tutorial.mesh_traces(meniscus_hexahedra, "hex", metric=MIN_DIHEDRAL_ANGLE, edges=False)
+    (tetrahedra,) = tutorial.mesh_traces(meniscus_tetrahedra, "tet", metric=WARP, edges=False)
+
+    for trace, missing in ((hexahedra, "no smallest dihedral angle"), (tetrahedra, "no face warp")):
+        assert isinstance(trace, go.Mesh3d)
+        assert trace.intensity is None and trace.color == tutorial.SERIES[0]
+        assert trace.name is not None and missing in trace.name
