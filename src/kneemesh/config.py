@@ -527,8 +527,9 @@ class StructureMesh(BaseConfig):
         le=1,
         description="Hexahedra only: least scaled Jacobian every element must reach. If one falls below it, the structure is meshed "
         + "again with every length of its section scaled by 1.02, 0.98, 1.04, 0.96, 1.06, then 0.94, keeping the first mesh that "
-        + "reaches it, with a warning, and raising an error if none does. Paving leaves a few poor elements at scattered sizes, "
-        + "which a change of a few percent avoids. None accepts any mesh; tetrahedra ignore it",
+        + "reaches it, or if none does the one with the highest least scaled Jacobian, with a warning either way. Paving leaves a "
+        + "few poor elements at scattered sizes, which a change of a few percent avoids. None accepts any mesh. Tetrahedra ignore "
+        + "it: their measure is the smallest dihedral angle",
     )
     elements_per_circle: int = Field(default=0, description="Tetrahedra per circle of surface curvature; 0 disables curvature sizing")
     algorithm_2d: Algorithm2D = Field(default=Algorithm2D.FRONTAL_DELAUNAY, description="gmsh surface algorithm for tetrahedral meshing")

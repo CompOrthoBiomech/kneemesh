@@ -201,8 +201,7 @@ _QUALITY_SIZE_FACTORS = (1.02, 0.98, 1.04, 0.96, 1.06, 0.94)
 def _mesh_structure(path: Path, config: BrepMesh, structure: Structure) -> Mesh:
     """Mesh one structure with its quality set, meshing it again at scaled sizes until it reaches its section's min_scaled_jacobian.
 
-    Raises:
-        ValueError: If no attempt reaches min_scaled_jacobian.
+    If no attempt reaches it, the attempt with the highest least scaled Jacobian is kept, with a warning.
     """
     structure_config = config.for_structure(structure)
     mesh = _MESHERS[structure](path, structure_config, structure)
@@ -212,14 +211,14 @@ def _mesh_structure(path: Path, config: BrepMesh, structure: Structure) -> Mesh:
     if not isinstance(section, StructureMesh) or section.min_scaled_jacobian is None or structure_config.element_shape != "hexahedral":
         return mesh
     least = section.min_scaled_jacobian
-    minima = [_least_scaled_jacobian(mesh)]
+    attempts = [(_least_scaled_jacobian(mesh), mesh)]
     for factor in _QUALITY_SIZE_FACTORS:
-        if minima[-1] >= least:
+        if attempts[-1][0] >= least:
             break
         logger.warning(
             "{} has elements at scaled Jacobian {:.3f}, below min_scaled_jacobian {:g}; meshing it again with {}'s lengths scaled by {:g}",
             structure,
-            minima[-1],
+            attempts[-1][0],
             least,
             name,
             factor,
@@ -227,12 +226,22 @@ def _mesh_structure(path: Path, config: BrepMesh, structure: Structure) -> Mesh:
         scaled = structure_config.model_copy(update={name: section.scaled_sizes(factor)})
         mesh = _MESHERS[structure](path, scaled, structure)
         mesh = replace(mesh, quality=element_quality(mesh), size_factor=factor)
-        minima.append(_least_scaled_jacobian(mesh))
-    if minima[-1] < least:
-        tried = ", ".join(f"{minimum:.3f} at {factor:g}" for minimum, factor in zip(minima, (1.0, *_QUALITY_SIZE_FACTORS), strict=True))
-        raise ValueError(f"No mesh of {structure} reached min_scaled_jacobian {least:g}: least scaled Jacobians {tried}")
-    if mesh.size_factor != 1.0:
-        logger.warning("Meshed {} with {}'s lengths scaled by {:g}, reaching scaled Jacobian {:.3f}", structure, name, mesh.size_factor, minima[-1])
+        attempts.append((_least_scaled_jacobian(mesh), mesh))
+    minimum, mesh = attempts[-1]
+    if minimum < least:
+        minimum, mesh = max(attempts, key=lambda attempt: attempt[0])
+        tried = ", ".join(f"{attempt:.3f} at {candidate.size_factor:g}" for attempt, candidate in attempts)
+        logger.warning(
+            "No mesh of {} reached min_scaled_jacobian {:g} (least scaled Jacobians {}); keeping the best, with {}'s lengths scaled by {:g}, at {:.3f}",
+            structure,
+            least,
+            tried,
+            name,
+            mesh.size_factor,
+            minimum,
+        )
+    elif mesh.size_factor != 1.0:
+        logger.warning("Meshed {} with {}'s lengths scaled by {:g}, reaching scaled Jacobian {:.3f}", structure, name, mesh.size_factor, minimum)
     return mesh
 
 

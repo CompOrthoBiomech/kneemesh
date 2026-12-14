@@ -111,8 +111,9 @@ class Mesh:
             not apply (see mesh_optimization.element_quality). Empty unless
             computed, as the meshing pipeline does.
         size_factor: What the pipeline scaled the section's lengths by to
-            reach its min_scaled_jacobian (config.StructureMesh); 1 for a
-            mesh made at the configured sizes.
+            reach its min_scaled_jacobian (config.StructureMesh), or for the
+            best attempt if none reached it; 1 for a mesh made at the
+            configured sizes.
     """
 
     nodes: np.ndarray

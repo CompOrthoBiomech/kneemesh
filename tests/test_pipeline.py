@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import gmsh
@@ -597,12 +598,34 @@ def test_mesh_is_made_again_at_scaled_sizes_until_it_reaches_min_scaled_jacobian
     assert seen[-1] == pytest.approx((factor, 0.5 * factor, 0.1))
 
 
-def test_mesh_raises_when_no_scaled_size_reaches_min_scaled_jacobian(monkeypatch):
-    monkeypatch.setitem(_MESHERS, "medial_tibial_cartilage", lambda path, config, structure: one_hexahedron(True))
-    config = BrepMesh.model_validate({"element_type": "hex8", "cartilage": {"min_scaled_jacobian": 0.5}})
+def test_mesh_keeps_the_best_attempt_when_no_scaled_size_reaches_min_scaled_jacobian(monkeypatch, capsys):
+    corners = {0.96: 0.85, 1.04: 0.8}  # the pushed-in corner per element_size: 0.85 is best (scaled Jacobian 0.82), 0.75 worst (0.44)
+    calls = []
 
-    with pytest.raises(ValueError, match=r"No mesh of medial_tibial_cartilage reached min_scaled_jacobian 0\.5: .* at 1, .* at 0\.94$"):
-        _mesh_structure(Path("unused.brep"), config, "medial_tibial_cartilage")
+    def mesher(path, config, structure):
+        size = round(config.section(structure, CartilageMesh).element_size, 6)
+        calls.append(size)
+        mesh = one_hexahedron(True)
+        mesh.nodes[6] = corners.get(size, 0.75)
+        return mesh
+
+    monkeypatch.setitem(_MESHERS, "medial_tibial_cartilage", mesher)
+    logger.enable("kneemesh")
+    handler = logger.add(sys.stderr, level="WARNING", format="{message}")
+    config = BrepMesh.model_validate({"element_type": "hex8", "cartilage": {"element_size": 1.0, "min_scaled_jacobian": 0.9}})
+
+    try:
+        mesh = _mesh_structure(Path("unused.brep"), config, "medial_tibial_cartilage")
+    finally:
+        logger.remove(handler)
+        logger.disable("kneemesh")
+
+    assert len(calls) == 7
+    assert mesh.size_factor == 0.96
+    assert np.nanmin(mesh.quality["scaled_jacobian"]) == pytest.approx(0.818, abs=1e-3)
+    stderr = capsys.readouterr().err
+    assert "No mesh of medial_tibial_cartilage reached min_scaled_jacobian 0.9 (least scaled Jacobians 0.439 at 1, " in stderr
+    assert "keeping the best, with cartilage's lengths scaled by 0.96, at 0.818" in stderr
 
 
 @pytest.mark.parametrize(
@@ -637,13 +660,14 @@ def test_own_section_quality_floor_scales_the_own_section(monkeypatch):
     assert seen == pytest.approx([2.0, 2.04])
 
 
-def test_mesh_pipeline_reports_a_quality_floor_no_size_reaches(in_tmp_path, cartilage_hex_solid, capsys):
+def test_mesh_pipeline_keeps_the_best_mesh_when_no_size_reaches_the_quality_floor(in_tmp_path, cartilage_hex_solid, capsys):
     write_brep(cartilage_hex_solid, in_tmp_path / "sheet.brep")
     argv = ["--breps", '{"lateral_tibial_cartilage": "sheet.brep"}', "--element-type", "hex8", "--cartilage.min-scaled-jacobian", "0.999"]
 
-    assert mesh_main(argv) != 0
+    assert mesh_main(argv) == 0
 
     stderr = capsys.readouterr().err
     assert stderr.count("meshing it again with cartilage's lengths scaled by") == 6
     assert "No mesh of lateral_tibial_cartilage reached min_scaled_jacobian 0.999" in stderr
-    assert not (in_tmp_path / "lateral_tibial_cartilage_hex8.msh").exists()
+    assert "keeping the best" in stderr
+    assert (in_tmp_path / "lateral_tibial_cartilage_hex8.msh").exists()
