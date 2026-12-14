@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import gmsh
@@ -13,6 +14,7 @@ from kneemesh.brep import gmsh_session
 from kneemesh.config import (
     STRUCTURES,
     BrepMesh,
+    CartilageMesh,
     LabelMapAssembly,
     LabelMapBrep,
     MeniscusBrep,
@@ -23,12 +25,13 @@ from kneemesh.overclosure import Obstacle, surface_obstacle
 from kneemesh.pipeline import (
     _BREP_BUILDERS,
     _MESHERS,
+    _mesh_structure,
     assemble_main,
     brep_main,
     configure,
     mesh_main,
 )
-from kneemesh.tet_meshing import Algorithm2D, Algorithm3D, import_solid
+from kneemesh.tet_meshing import Algorithm2D, Algorithm3D, Mesh, import_solid
 from kneemesh.vol import signed_distance_field
 
 LATERAL = '{"lateral_meniscus": 1}'
@@ -555,3 +558,116 @@ def test_pipeline_builds_and_meshes_femoral_cartilage_against_the_femur(in_tmp_p
     stderr = capsys.readouterr().err
     assert "Optimized minimum scaled Jacobian" in stderr
     assert sorted(path.name for path in in_tmp_path.glob("*.msh")) == ["femoral_cartilage_hex8.msh", "femoral_cartilage_tet4.msh"]
+
+
+def one_hexahedron(skewed: bool) -> Mesh:
+    """A unit cube, or one with a corner pushed in along its diagonal (scaled Jacobian 0.44)."""
+    nodes = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], dtype=float)
+    if skewed:
+        nodes[6] = 0.75
+    return Mesh(nodes, {"Hexahedron 8": np.arange(8)[None]}, {"Hexahedron 8": 5})
+
+
+@pytest.mark.parametrize(
+    ("bad_sizes", "factor"),
+    [
+        ({}, 1.0),
+        ({1.0}, 1.02),
+        ({1.0, 1.02}, 0.98),
+        ({1.0, 1.02, 0.98, 1.04, 0.96, 1.06}, 0.94),
+    ],
+)
+def test_mesh_is_made_again_at_scaled_sizes_until_it_reaches_min_scaled_jacobian(monkeypatch, bad_sizes, factor):
+    seen = []
+
+    def mesher(path, config, structure):
+        section = config.section(structure, CartilageMesh)
+        seen.append((section.element_size, section.perimeter_size, section.perimeter_gradient))
+        return one_hexahedron(round(section.element_size, 6) in bad_sizes)
+
+    monkeypatch.setitem(_MESHERS, "lateral_tibial_cartilage", mesher)
+    config = BrepMesh.model_validate(
+        {"element_type": "hex8", "cartilage": {"element_size": 1.0, "perimeter_size": 0.5, "perimeter_gradient": 0.1, "min_scaled_jacobian": 0.5}}
+    )
+
+    mesh = _mesh_structure(Path("unused.brep"), config, "lateral_tibial_cartilage")
+
+    assert mesh.size_factor == factor
+    assert np.nanmin(mesh.quality["scaled_jacobian"]) == pytest.approx(1.0)
+    assert len(seen) == len(bad_sizes) + 1
+    assert seen[-1] == pytest.approx((factor, 0.5 * factor, 0.1))
+
+
+def test_mesh_keeps_the_best_attempt_when_no_scaled_size_reaches_min_scaled_jacobian(monkeypatch, capsys):
+    corners = {0.96: 0.85, 1.04: 0.8}  # the pushed-in corner per element_size: 0.85 is best (scaled Jacobian 0.82), 0.75 worst (0.44)
+    calls = []
+
+    def mesher(path, config, structure):
+        size = round(config.section(structure, CartilageMesh).element_size, 6)
+        calls.append(size)
+        mesh = one_hexahedron(True)
+        mesh.nodes[6] = corners.get(size, 0.75)
+        return mesh
+
+    monkeypatch.setitem(_MESHERS, "medial_tibial_cartilage", mesher)
+    logger.enable("kneemesh")
+    handler = logger.add(sys.stderr, level="WARNING", format="{message}")
+    config = BrepMesh.model_validate({"element_type": "hex8", "cartilage": {"element_size": 1.0, "min_scaled_jacobian": 0.9}})
+
+    try:
+        mesh = _mesh_structure(Path("unused.brep"), config, "medial_tibial_cartilage")
+    finally:
+        logger.remove(handler)
+        logger.disable("kneemesh")
+
+    assert len(calls) == 7
+    assert mesh.size_factor == 0.96
+    assert np.nanmin(mesh.quality["scaled_jacobian"]) == pytest.approx(0.818, abs=1e-3)
+    stderr = capsys.readouterr().err
+    assert "No mesh of medial_tibial_cartilage reached min_scaled_jacobian 0.9 (least scaled Jacobians 0.439 at 1, " in stderr
+    assert "keeping the best, with cartilage's lengths scaled by 0.96, at 0.818" in stderr
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"element_type": "hex8"},  # no min_scaled_jacobian
+        {"element_type": "tet4", "cartilage": {"min_scaled_jacobian": 0.5}},  # tetrahedra ignore it
+    ],
+)
+def test_mesh_is_made_once_without_a_hexahedral_quality_floor(monkeypatch, values):
+    calls = []
+    monkeypatch.setitem(_MESHERS, "lateral_tibial_cartilage", lambda path, config, structure: calls.append(1) or one_hexahedron(True))
+
+    mesh = _mesh_structure(Path("unused.brep"), BrepMesh.model_validate(values), "lateral_tibial_cartilage")
+
+    assert (len(calls), mesh.size_factor) == (1, 1.0)
+
+
+def test_own_section_quality_floor_scales_the_own_section(monkeypatch):
+    seen = []
+
+    def mesher(path, config, structure):
+        seen.append(config.section(structure, CartilageMesh).element_size)
+        return one_hexahedron(len(seen) == 1)
+
+    monkeypatch.setitem(_MESHERS, "medial_tibial_cartilage", mesher)
+    config = BrepMesh.model_validate(
+        {"element_type": "hex8", "cartilage": {"element_size": 1.0}, "medial_tibial_cartilage": {"element_size": 2.0, "min_scaled_jacobian": 0.5}}
+    )
+
+    assert _mesh_structure(Path("unused.brep"), config, "medial_tibial_cartilage").size_factor == 1.02
+    assert seen == pytest.approx([2.0, 2.04])
+
+
+def test_mesh_pipeline_keeps_the_best_mesh_when_no_size_reaches_the_quality_floor(in_tmp_path, cartilage_hex_solid, capsys):
+    write_brep(cartilage_hex_solid, in_tmp_path / "sheet.brep")
+    argv = ["--breps", '{"lateral_tibial_cartilage": "sheet.brep"}', "--element-type", "hex8", "--cartilage.min-scaled-jacobian", "0.999"]
+
+    assert mesh_main(argv) == 0
+
+    stderr = capsys.readouterr().err
+    assert stderr.count("meshing it again with cartilage's lengths scaled by") == 6
+    assert "No mesh of lateral_tibial_cartilage reached min_scaled_jacobian 0.999" in stderr
+    assert "keeping the best" in stderr
+    assert (in_tmp_path / "lateral_tibial_cartilage_hex8.msh").exists()

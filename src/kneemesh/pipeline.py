@@ -165,8 +165,7 @@ def run_mesh(config: BrepMesh) -> dict[Structure, Mesh]:
     meshes: dict[Structure, Mesh] = {}
     for structure, path in config.breps.items():
         logger.info("Reading {} for {}", path, structure)
-        mesh = _MESHERS[structure](path, config.for_structure(structure), structure)
-        mesh = replace(mesh, quality=element_quality(mesh))
+        mesh = _mesh_structure(path, config, structure)
         counts = ", ".join(f"{len(connectivity)} {name}" for name, connectivity in mesh.elements.items())
         logger.info("Meshed {} with {} nodes and {}", structure, len(mesh.nodes), counts)
         _log_quality(structure, mesh.quality)
@@ -193,6 +192,62 @@ def run_mesh(config: BrepMesh) -> dict[Structure, Mesh]:
             config.assembled_mesh,
         )
     return meshes
+
+
+# Factors min_scaled_jacobian's retries scale a section's lengths by, in turn: 2, 4, then 6% each way, as quadrangulate's.
+_QUALITY_SIZE_FACTORS = (1.02, 0.98, 1.04, 0.96, 1.06, 0.94)
+
+
+def _mesh_structure(path: Path, config: BrepMesh, structure: Structure) -> Mesh:
+    """Mesh one structure with its quality set, meshing it again at scaled sizes until it reaches its section's min_scaled_jacobian.
+
+    If no attempt reaches it, the attempt with the highest least scaled Jacobian is kept, with a warning.
+    """
+    structure_config = config.for_structure(structure)
+    mesh = _MESHERS[structure](path, structure_config, structure)
+    mesh = replace(mesh, quality=element_quality(mesh))
+    name = structure if structure in config.own_sections() else STRUCTURE_SECTIONS[structure]
+    section = getattr(config, name)
+    if not isinstance(section, StructureMesh) or section.min_scaled_jacobian is None or structure_config.element_shape != "hexahedral":
+        return mesh
+    least = section.min_scaled_jacobian
+    attempts = [(_least_scaled_jacobian(mesh), mesh)]
+    for factor in _QUALITY_SIZE_FACTORS:
+        if attempts[-1][0] >= least:
+            break
+        logger.warning(
+            "{} has elements at scaled Jacobian {:.3f}, below min_scaled_jacobian {:g}; meshing it again with {}'s lengths scaled by {:g}",
+            structure,
+            attempts[-1][0],
+            least,
+            name,
+            factor,
+        )
+        scaled = structure_config.model_copy(update={name: section.scaled_sizes(factor)})
+        mesh = _MESHERS[structure](path, scaled, structure)
+        mesh = replace(mesh, quality=element_quality(mesh), size_factor=factor)
+        attempts.append((_least_scaled_jacobian(mesh), mesh))
+    minimum, mesh = attempts[-1]
+    if minimum < least:
+        minimum, mesh = max(attempts, key=lambda attempt: attempt[0])
+        tried = ", ".join(f"{attempt:.3f} at {candidate.size_factor:g}" for attempt, candidate in attempts)
+        logger.warning(
+            "No mesh of {} reached min_scaled_jacobian {:g} (least scaled Jacobians {}); keeping the best, with {}'s lengths scaled by {:g}, at {:.3f}",
+            structure,
+            least,
+            tried,
+            name,
+            mesh.size_factor,
+            minimum,
+        )
+    elif mesh.size_factor != 1.0:
+        logger.warning("Meshed {} with {}'s lengths scaled by {:g}, reaching scaled Jacobian {:.3f}", structure, name, mesh.size_factor, minimum)
+    return mesh
+
+
+def _least_scaled_jacobian(mesh: Mesh) -> float:
+    scaled = mesh.quality[SCALED_JACOBIAN]
+    return float(np.nanmin(scaled)) if np.any(~np.isnan(scaled)) else np.inf
 
 
 def _log_quality(structure: Structure, quality: Mapping[str, np.ndarray]) -> None:
