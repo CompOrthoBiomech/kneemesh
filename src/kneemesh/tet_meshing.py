@@ -110,6 +110,9 @@ class Mesh:
             element and face in their numbering, NaN where the metric does
             not apply (see mesh_optimization.element_quality). Empty unless
             computed, as the meshing pipeline does.
+        size_factor: What the pipeline scaled the section's lengths by to
+            reach its min_scaled_jacobian (config.StructureMesh); 1 for a
+            mesh made at the configured sizes.
     """
 
     nodes: np.ndarray
@@ -120,6 +123,7 @@ class Mesh:
     element_sets: dict[str, np.ndarray] = field(default_factory=dict[str, np.ndarray])
     node_sets: dict[str, np.ndarray] = field(default_factory=dict[str, np.ndarray])
     quality: dict[str, np.ndarray] = field(default_factory=dict[str, np.ndarray])
+    size_factor: float = 1.0
 
     @property
     def element_count(self) -> int:

@@ -508,6 +508,9 @@ DEFAULT_SHAPE_WEIGHT = 3.0
 class StructureMesh(BaseConfig):
     """Settings shared by every structure for tetrahedral meshing and for optimizing hexahedral meshes."""
 
+    # The section's hexahedral lengths, which min_scaled_jacobian's retries scale (scaled_sizes).
+    _HEXAHEDRAL_SIZES: ClassVar[tuple[str, ...]] = ()
+
     min_size: OptionalFloat = Field(
         default=None,
         description="Smallest tetrahedron size in physical units. None is 1/20 of the shortest side of the B-rep's oriented bounding box, "
@@ -517,6 +520,15 @@ class StructureMesh(BaseConfig):
         default=None,
         description="Largest tetrahedron size in physical units. None is 1/4 of the shortest side of the B-rep's oriented bounding box, "
         + "but no less than min_size",
+    )
+    min_scaled_jacobian: OptionalFloat = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description="Hexahedra only: least scaled Jacobian every element must reach. If one falls below it, the structure is meshed "
+        + "again with every length of its section scaled by 1.02, 0.98, 1.04, 0.96, 1.06, then 0.94, keeping the first mesh that "
+        + "reaches it, with a warning, and raising an error if none does. Paving leaves a few poor elements at scattered sizes, "
+        + "which a change of a few percent avoids. None accepts any mesh; tetrahedra ignore it",
     )
     elements_per_circle: int = Field(default=0, description="Tetrahedra per circle of surface curvature; 0 disables curvature sizing")
     algorithm_2d: Algorithm2D = Field(default=Algorithm2D.FRONTAL_DELAUNAY, description="gmsh surface algorithm for tetrahedral meshing")
@@ -580,6 +592,10 @@ class StructureMesh(BaseConfig):
         + "percentile, kept 6, at minimum scaled Jacobians of 0.41 against 0.46. 0 leaves them free within surface_travel",
     )
 
+    def scaled_sizes(self, factor: float) -> Self:
+        """These settings with every hexahedral length that is set (such as element_size and perimeter_size) multiplied by factor."""
+        return self.model_copy(update={name: getattr(self, name) * factor for name in self._HEXAHEDRAL_SIZES if getattr(self, name) is not None})
+
 
 DEFAULT_MENISCUS_ASPECT_WEIGHT = 0.02
 """Default weight of the squared Frobenius aspect ratios when optimizing meniscus hexahedra."""
@@ -595,6 +611,8 @@ class MeniscusMesh(StructureMesh):
     gives: a lofted solid is swept with unstructured quadrilaterals, and
     butterfly blocks are meshed with structured hexahedra (see hex_design).
     """
+
+    _HEXAHEDRAL_SIZES: ClassVar[tuple[str, ...]] = ("transverse_size", "circumferential_size", "horn_size")
 
     transverse_size: float = Field(
         default=1.0,
@@ -659,6 +677,8 @@ class CartilageMesh(StructureMesh):
     Hexahedra are a quadrilateral mesh of one side of the sheet, stacked
     elements_through deep along straight columns to the other side.
     """
+
+    _HEXAHEDRAL_SIZES: ClassVar[tuple[str, ...]] = ("element_size", "perimeter_size")
 
     element_size: float = Field(
         default=DEFAULT_CARTILAGE_ELEMENT_SIZE, gt=0, description="Target size of the hexahedra along the sheet, in physical units"

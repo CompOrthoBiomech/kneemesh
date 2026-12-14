@@ -509,3 +509,19 @@ def test_meniscus_hexahedra_grading_settings():
     for invalid in ({"horn_size": 0.0}, {"horn_gradient": 0.0}):
         with pytest.raises(pydantic.ValidationError):
             MeniscusMesh.model_validate(invalid)
+
+
+def test_scaled_sizes_scale_the_hexahedral_lengths_that_are_set():
+    cartilage = CartilageMesh(element_size=0.7, perimeter_size=0.35, perimeter_gradient=0.1).scaled_sizes(1.02)
+    assert (cartilage.element_size, cartilage.perimeter_size) == pytest.approx((0.714, 0.357))
+    assert cartilage.perimeter_gradient == 0.1  # a ratio of lengths
+    meniscus = MeniscusMesh(transverse_size=0.5, circumferential_size=1.0, horn_gradient=0.1).scaled_sizes(0.98)
+    assert (meniscus.transverse_size, meniscus.circumferential_size) == pytest.approx((0.49, 0.98))
+    assert (meniscus.horn_size, meniscus.horn_gradient) == (None, 0.1)
+    assert FemoralCartilageMesh(element_size=2.0).scaled_sizes(0.5).element_size == 1.0
+
+
+@pytest.mark.parametrize("value", [0.0, -0.1, 1.5])
+def test_min_scaled_jacobian_lies_in_zero_to_one(value):
+    with pytest.raises(pydantic.ValidationError):
+        CartilageMesh.model_validate({"min_scaled_jacobian": value})
